@@ -1,0 +1,38 @@
+{
+  "name": "blanket-run",
+  "version": "1.0.0",
+  "description": "Turn donated blankets and jackets into useful deliveries. Blanket Run shows what each collection point holds, what nearby shelters need, and which pickups volunteers have claimed.",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "vitest run tests/unit",
+    "test:unit": "vitest run tests/unit",
+    "typecheck": "tsc --noEmit -p amplify/tsconfig.json && npm --prefix apps/web run build",
+    "lint": "npm --prefix apps/web run lint",
+    "dev:web": "npm --prefix apps/web run dev",
+    "build:web": "npm --prefix apps/web run build",
+    "seed": "tsx seed/seed.ts",
+    "test:race": "tsx tests/concurrency/race.test.ts"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Ashisranjanpradhan/blanket-run.git"
+  },
+  "license": "ISC",
+  "devDependencies": {
+    "@aws-amplify/backend": "^1.25.1",
+    "@aws-amplify/backend-cli": "^1.10.1",
+    "@types/aws-lambda": "^8.10.161",
+    "aws-cdk-lib": "^2.268.0",
+    "constructs": "^10.8.1",
+    "esbuild": "^0.28.2",
+    "tsx": "^4.23.16",
+    "typescript": "^5.9.3",
+    "vitest": "^4.1.4"
+  },
+  "dependencies": {
+    "@aws-sdk/client-dynamodb": "^3.1030.0",
+    "@aws-sdk/lib-dynamodb": "^3.1030.0",
+    "aws-amplify": "^6.22.3"
+  }
+}
