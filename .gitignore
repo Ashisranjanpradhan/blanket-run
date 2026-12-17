@@ -1,0 +1,12 @@
+node_modules/
+dist/
+build/
+.amplify/
+amplify_outputs.json
+amplify_outputs.dart
+.env
+.env.*
+!.env.example
+*.log
+.DS_Store
+coverage/
