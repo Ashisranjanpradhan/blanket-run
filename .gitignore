@@ -10,3 +10,7 @@ amplify_outputs.dart
 *.log
 .DS_Store
 coverage/
+
+# amplify
+amplify_outputs*
+amplifyconfiguration*
