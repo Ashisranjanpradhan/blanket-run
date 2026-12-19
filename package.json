@@ -10,9 +10,11 @@
     "typecheck": "tsc --noEmit -p amplify/tsconfig.json && npm --prefix apps/web run build",
     "lint": "npm --prefix apps/web run lint",
     "dev:web": "npm --prefix apps/web run dev",
+    "dev:api": "tsx scripts/local-server.ts",
     "build:web": "npm --prefix apps/web run build",
     "seed": "tsx seed/seed.ts",
-    "test:race": "tsx tests/concurrency/race.test.ts"
+    "test:race": "tsx tests/concurrency/race.test.ts",
+    "test:counter": "tsx tests/concurrency/counter.test.ts"
   },
   "repository": {
     "type": "git",
@@ -31,6 +33,7 @@
     "vitest": "^4.1.4"
   },
   "dependencies": {
+    "@aws-sdk/client-cognito-identity-provider": "^3.1194.0",
     "@aws-sdk/client-dynamodb": "^3.1030.0",
     "@aws-sdk/lib-dynamodb": "^3.1030.0",
     "aws-amplify": "^6.22.3"

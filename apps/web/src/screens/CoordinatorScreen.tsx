@@ -2,12 +2,18 @@ import { useCallback, useEffect, useState } from 'react';
 import {
   apiClient,
   type AuditEventView,
+  type BundleItem,
   type CollectionPointSummary,
   type ShelterNeedItem,
 } from '../api/client';
 
+import type { UserRole } from '../config';
+
+const FORTY_EIGHT_HOURS_MS = 48 * 60 * 60 * 1000;
+
 interface CoordinatorScreenProps {
   signedIn: boolean;
+  userRole: UserRole;
   points: CollectionPointSummary[];
   needs: ShelterNeedItem[];
   onRequireSignIn: () => void;
@@ -16,30 +22,50 @@ interface CoordinatorScreenProps {
 
 export function CoordinatorScreen({
   signedIn,
+  userRole,
   points,
   needs,
   onRequireSignIn,
   onNotify,
 }: CoordinatorScreenProps) {
   const [events, setEvents] = useState<AuditEventView[]>([]);
+  const [staleBundles, setStaleBundles] = useState<Array<BundleItem & { pointName: string }>>([]);
   const [loading, setLoading] = useState(false);
 
-  const loadEvents = useCallback(async () => {
-    if (!signedIn) return;
+  const loadData = useCallback(async () => {
     setLoading(true);
     try {
-      const res = await apiClient.listEvents(50);
-      setEvents(res.events);
+      const pointBundleCalls = points.map(async (p) => {
+        const res = await apiClient.listBundles(p.pointId, undefined, signedIn);
+        return res.bundles.map((b) => ({ ...b, pointName: p.name }));
+      });
+      const [eventsRes, allPointBundles] = await Promise.all([
+        signedIn ? apiClient.listEvents(50) : Promise.resolve({ events: [] }),
+        Promise.all(pointBundleCalls),
+      ]);
+
+      setEvents(eventsRes.events);
+
+      const cutoffMs = Date.now() - FORTY_EIGHT_HOURS_MS;
+      const stale = allPointBundles
+        .flat()
+        .filter((b) => {
+          if (b.status !== 'AVAILABLE') return false;
+          const refTime = Date.parse(b.updatedAt || b.createdAt);
+          return !Number.isNaN(refTime) && refTime <= cutoffMs;
+        })
+        .sort((a, b) => Date.parse(a.updatedAt || a.createdAt) - Date.parse(b.updatedAt || b.createdAt));
+      setStaleBundles(stale);
     } catch (err) {
-      onNotify(err instanceof Error ? err.message : 'Failed to load audit log', 'danger');
+      onNotify(err instanceof Error ? err.message : 'Failed to load coordinator data', 'danger');
     } finally {
       setLoading(false);
     }
-  }, [signedIn, onNotify]);
+  }, [signedIn, points, onNotify]);
 
   useEffect(() => {
-    void loadEvents();
-  }, [loadEvents]);
+    void loadData();
+  }, [loadData]);
 
   const needsByCategory = needs.reduce<Record<string, number>>((acc, n) => {
     acc[n.category] = (acc[n.category] ?? 0) + n.openQty;
@@ -54,15 +80,27 @@ export function CoordinatorScreen({
             Coordinator Overview &amp; Audit Trail
           </h1>
           <p className="subtitle">
-            Stock totals, open shelter demand by category, and immutable state-change events.
+            Stock totals, unclaimed stock older than 48h, open shelter demand, and immutable state-change events.
           </p>
         </div>
-        {signedIn && (
-          <button type="button" className="btn" onClick={() => void loadEvents()} disabled={loading}>
-            {loading ? 'Refreshing…' : 'Refresh audit log'}
-          </button>
-        )}
+        <button type="button" className="btn" onClick={() => void loadData()} disabled={loading}>
+          {loading ? 'Refreshing…' : 'Refresh overview'}
+        </button>
       </div>
+
+      {signedIn && (
+        <div className={userRole === 'volunteer' ? 'banner banner-info' : 'banner banner-warn'} style={{ marginBottom: '1rem' }}>
+          {userRole === 'volunteer' ? (
+            <span>
+              Signed in as <strong>VOLUNTEER</strong>: you see your own activity and system lease expirations. Global audit trail and force-release require <strong>COORDINATOR</strong> or <strong>ADMIN</strong> role.
+            </span>
+          ) : (
+            <span>
+              Signed in as <strong>{userRole.toUpperCase()}</strong>: full global audit trail enabled. You can also force-release stranded claims from any Collection Point screen.
+            </span>
+          )}
+        </div>
+      )}
 
       <div className="grid-2" style={{ marginBottom: '1.5rem' }}>
         <article className="card">
@@ -86,6 +124,29 @@ export function CoordinatorScreen({
           </ul>
         </article>
       </div>
+
+      <article className="card" style={{ marginBottom: '1.5rem' }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.5rem' }}>
+          <h2 style={{ margin: 0 }}>Unclaimed Bundles Older Than 48 Hours</h2>
+          <span className={staleBundles.length > 0 ? 'badge badge-warn' : 'badge badge-ok'}>
+            {staleBundles.length} older than 48h
+          </span>
+        </div>
+        {staleBundles.length === 0 ? (
+          <p className="subtitle" style={{ marginTop: '0.5rem', marginBottom: 0 }}>
+            All available bundles were updated within the last 48 hours.
+          </p>
+        ) : (
+          <ul style={{ marginTop: '0.5rem', marginBottom: 0 }}>
+            {staleBundles.map((b) => (
+              <li key={b.bundleId}>
+                <strong>{b.bundleId}</strong> at {b.pointName}: {b.qty} × {b.category.replace('_', ' ')} ({b.size}) — available since{' '}
+                {new Date(b.updatedAt || b.createdAt).toLocaleString()}
+              </li>
+            ))}
+          </ul>
+        )}
+      </article>
 
       {!signedIn ? (
         <div className="card">

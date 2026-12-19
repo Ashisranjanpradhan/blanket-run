@@ -49,21 +49,31 @@ table.addGlobalSecondaryIndex({
   sortKey: { name: 'GSI1SK', type: dynamodb.AttributeType.STRING },
 });
 
-const allFunctions = [
+const readOnlyFunctions = [
   backend.listPoints,
   backend.listBundles,
   backend.listNeeds,
   backend.listEvents,
+  backend.getMyRoute,
+];
+
+const readWriteFunctions = [
   backend.claimBundle,
   backend.releaseClaim,
   backend.extendLease,
   backend.createRoute,
   backend.deliverStop,
-  backend.getMyRoute,
   backend.expireLeases,
 ];
 
-for (const fn of allFunctions) {
+const allFunctions = [...readOnlyFunctions, ...readWriteFunctions];
+
+for (const fn of readOnlyFunctions) {
+  fn.addEnvironment('TABLE_NAME', table.tableName);
+  table.grantReadData(fn.resources.lambda);
+}
+
+for (const fn of readWriteFunctions) {
   fn.addEnvironment('TABLE_NAME', table.tableName);
   table.grantReadWriteData(fn.resources.lambda);
 }
@@ -72,10 +82,14 @@ const leaseMinutes = process.env.LEASE_MINUTES ?? '45';
 backend.claimBundle.addEnvironment('LEASE_MINUTES', leaseMinutes);
 backend.extendLease.addEnvironment('LEASE_MINUTES', leaseMinutes);
 
+const allowedOrigins = process.env.ALLOWED_ORIGIN
+  ? process.env.ALLOWED_ORIGIN.split(',').map((o) => o.trim()).filter(Boolean)
+  : ['*'];
+
 const httpApi = new apigwv2.HttpApi(apiStack, 'BlanketRunHttpApi', {
   apiName: 'BlanketRunApi',
   corsPreflight: {
-    allowOrigins: ['*'],
+    allowOrigins: allowedOrigins,
     allowMethods: [
       apigwv2.CorsHttpMethod.GET,
       apigwv2.CorsHttpMethod.POST,
@@ -124,6 +138,13 @@ const routes: Array<{
     id: 'ListBundles',
     fn: backend.listBundles,
     protected: false,
+  },
+  {
+    path: '/me/points/{id}/bundles',
+    methods: [apigwv2.HttpMethod.GET],
+    id: 'ListBundlesAuth',
+    fn: backend.listBundles,
+    protected: true,
   },
   {
     path: '/needs',

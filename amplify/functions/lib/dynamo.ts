@@ -282,8 +282,14 @@ export async function transactReleaseClaim(params: {
   action: 'RELEASE' | 'EXPIRE_LEASE' | 'FORCE_RELEASE' | 'REROUTE_RETURN';
   reason?: string;
   now: string;
+  routeFlag?: {
+    routeId: string;
+    volunteerId: string;
+    updatedStops: RouteStop[];
+    routeStatus: 'ACTIVE' | 'COMPLETED';
+  };
 }): Promise<void> {
-  const { ddb, table, bundle, ownerUserId, actor, action, reason, now } = params;
+  const { ddb, table, bundle, ownerUserId, actor, action, reason, now, routeFlag } = params;
   const gsi1Sk = `${bundle.pointId}#${bundle.category}#${bundle.size}#${bundle.bundleId}`;
 
   const eventItem = buildEventItem({
@@ -304,52 +310,74 @@ export async function transactReleaseClaim(params: {
     },
   });
 
+  const transactItems: NonNullable<
+    ConstructorParameters<typeof TransactWriteCommand>[0]['TransactItems']
+  > = [
+    {
+      Update: {
+        TableName: table,
+        Key: keys.bundle(bundle.pointId, bundle.bundleId),
+        ConditionExpression: '#status = :claimed AND claimedBy = :owner AND #version = :expected',
+        UpdateExpression:
+          'SET #status = :available, updatedAt = :now, #version = #version + :one, GSI1PK = :gsi1pk, GSI1SK = :gsi1sk REMOVE claimedBy, leaseExpiresAt',
+        ExpressionAttributeNames: { '#status': 'status', '#version': 'version' },
+        ExpressionAttributeValues: {
+          ':claimed': 'CLAIMED',
+          ':available': 'AVAILABLE',
+          ':owner': ownerUserId,
+          ':expected': bundle.version,
+          ':now': now,
+          ':one': 1,
+          ':gsi1pk': 'STATUS#AVAILABLE',
+          ':gsi1sk': gsi1Sk,
+        },
+      },
+    },
+    {
+      Update: {
+        TableName: table,
+        Key: keys.pointMeta(bundle.pointId),
+        ConditionExpression: 'attribute_exists(PK)',
+        UpdateExpression: 'SET availableCount = availableCount + :one',
+        ExpressionAttributeValues: { ':one': 1 },
+      },
+    },
+    {
+      Delete: {
+        TableName: table,
+        Key: keys.claim(ownerUserId, bundle.bundleId),
+        ConditionExpression: 'attribute_exists(PK)',
+      },
+    },
+    {
+      Put: {
+        TableName: table,
+        Item: eventItem,
+      },
+    },
+  ];
+
+  if (routeFlag) {
+    transactItems.push({
+      Update: {
+        TableName: table,
+        Key: keys.route(routeFlag.routeId),
+        ConditionExpression: 'attribute_exists(PK) AND volunteerId = :vol',
+        UpdateExpression: 'SET stops = :stops, #status = :routeStatus, updatedAt = :now',
+        ExpressionAttributeNames: { '#status': 'status' },
+        ExpressionAttributeValues: {
+          ':vol': routeFlag.volunteerId,
+          ':stops': routeFlag.updatedStops,
+          ':routeStatus': routeFlag.routeStatus,
+          ':now': now,
+        },
+      },
+    });
+  }
+
   await ddb.send(
     new TransactWriteCommand({
-      TransactItems: [
-        {
-          Update: {
-            TableName: table,
-            Key: keys.bundle(bundle.pointId, bundle.bundleId),
-            ConditionExpression: '#status = :claimed AND claimedBy = :owner AND #version = :expected',
-            UpdateExpression:
-              'SET #status = :available, updatedAt = :now, #version = #version + :one, GSI1PK = :gsi1pk, GSI1SK = :gsi1sk REMOVE claimedBy, leaseExpiresAt',
-            ExpressionAttributeNames: { '#status': 'status', '#version': 'version' },
-            ExpressionAttributeValues: {
-              ':claimed': 'CLAIMED',
-              ':available': 'AVAILABLE',
-              ':owner': ownerUserId,
-              ':expected': bundle.version,
-              ':now': now,
-              ':one': 1,
-              ':gsi1pk': 'STATUS#AVAILABLE',
-              ':gsi1sk': gsi1Sk,
-            },
-          },
-        },
-        {
-          Update: {
-            TableName: table,
-            Key: keys.pointMeta(bundle.pointId),
-            ConditionExpression: 'attribute_exists(PK)',
-            UpdateExpression: 'SET availableCount = availableCount + :one',
-            ExpressionAttributeValues: { ':one': 1 },
-          },
-        },
-        {
-          Delete: {
-            TableName: table,
-            Key: keys.claim(ownerUserId, bundle.bundleId),
-            ConditionExpression: 'attribute_exists(PK)',
-          },
-        },
-        {
-          Put: {
-            TableName: table,
-            Item: eventItem,
-          },
-        },
-      ],
+      TransactItems: transactItems,
     }),
   );
 }

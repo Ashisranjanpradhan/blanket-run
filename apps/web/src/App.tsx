@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { getCurrentUser, signOut } from 'aws-amplify/auth';
+import { fetchAuthSession, getCurrentUser, signOut } from 'aws-amplify/auth';
 import { Hub } from 'aws-amplify/utils';
 import {
   apiClient,
@@ -9,7 +9,16 @@ import {
 } from './api/client';
 import { AuthDialog } from './components/AuthDialog';
 import { ToastRegion, type ToastMessage } from './components/ToastRegion';
-import { isApiConfigured, isAuthConfigured } from './config';
+import {
+  appConfig,
+  clearLocalUser,
+  getLocalUser,
+  isApiConfigured,
+  isAuthConfigured,
+  isLocalMode,
+  resolveRole,
+  type UserRole,
+} from './config';
 import { CoordinatorScreen } from './screens/CoordinatorScreen';
 import { HomeScreen } from './screens/HomeScreen';
 import { MyRouteScreen } from './screens/MyRouteScreen';
@@ -31,6 +40,7 @@ export function App() {
   const [loading, setLoading] = useState(false);
   const [apiError, setApiError] = useState<string | null>(null);
   const [userEmail, setUserEmail] = useState<string | null>(null);
+  const [userRole, setUserRole] = useState<UserRole>('volunteer');
   const [authOpen, setAuthOpen] = useState(false);
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
 
@@ -46,15 +56,26 @@ export function App() {
   }, []);
 
   const checkSession = useCallback(async () => {
+    if (isLocalMode) {
+      const local = getLocalUser();
+      setUserEmail(local ? local.email : null);
+      setUserRole(local ? resolveRole(local.groups) : 'volunteer');
+      return;
+    }
     if (!isAuthConfigured) {
       setUserEmail(null);
+      setUserRole('volunteer');
       return;
     }
     try {
-      const user = await getCurrentUser();
+      const [user, session] = await Promise.all([getCurrentUser(), fetchAuthSession()]);
+      const rawGroups = session.tokens?.idToken?.payload['cognito:groups'];
+      const groups = Array.isArray(rawGroups) ? rawGroups.map(String) : [];
       setUserEmail(user.signInDetails?.loginId ?? user.username);
+      setUserRole(resolveRole(groups));
     } catch {
       setUserEmail(null);
+      setUserRole('volunteer');
     }
   }, []);
 
@@ -106,9 +127,30 @@ export function App() {
   }, [screen]);
 
   const handleSignOut = async () => {
-    await signOut();
+    if (isLocalMode) {
+      clearLocalUser();
+    } else {
+      await signOut();
+    }
     setUserEmail(null);
+    setUserRole('volunteer');
     notify('Signed out.', 'info');
+  };
+
+  const runLocalAction = async (path: string, body: Record<string, unknown>, label: string) => {
+    try {
+      const res = await fetch(`${appConfig.apiUrl}${path}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      });
+      const data = (await res.json().catch(() => ({}))) as Record<string, unknown>;
+      if (!res.ok) throw new Error(String(data.error ?? `Action failed (${res.status})`));
+      notify(`${label}${data.expiredCount !== undefined ? ` (expired: ${data.expiredCount})` : ''}`, 'info');
+      await loadOverview();
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Local action failed', 'danger');
+    }
   };
 
   return (
@@ -155,7 +197,9 @@ export function App() {
 
             {signedIn ? (
               <div className="btn-group">
-                <span className="badge badge-ok">{userEmail}</span>
+                <span className={userRole === 'volunteer' ? 'badge badge-ok' : 'badge badge-warn'}>
+                  {userRole.toUpperCase()} · {userEmail}
+                </span>
                 <button type="button" className="btn" onClick={() => void handleSignOut()}>
                   Sign out
                 </button>
@@ -170,6 +214,44 @@ export function App() {
       </header>
 
       <main className="main-container">
+        {isLocalMode && (
+          <div role="region" aria-label="Local testing controls" className="banner banner-info" style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', alignItems: 'center', justifyContent: 'space-between' }}>
+            <span>
+              <strong>Local Testing Mode</strong> (in-memory DynamoDB + real Lambda handlers)
+            </span>
+            <div className="btn-group">
+              <button
+                type="button"
+                className="btn"
+                onClick={() => void runLocalAction('/_local/bump-need', { shelterId: 'sh-railway', category: 'blanket', size: 'ONE_SIZE', openQty: 4 }, 'Bumped Railway blanket need to qty 4 (next version)')}
+              >
+                Bump Railway Need (4)
+              </button>
+              <button
+                type="button"
+                className="btn"
+                onClick={() => void runLocalAction('/_local/bump-need', { shelterId: 'sh-railway', category: 'blanket', size: 'ONE_SIZE', openQty: 0 }, 'Closed Railway blanket need (qty 0)')}
+              >
+                Close Railway Need (0)
+              </button>
+              <button
+                type="button"
+                className="btn"
+                onClick={() => void runLocalAction('/_local/expire-leases', { forceExpireAll: true }, 'Ran expireLeases handler')}
+              >
+                Expire All Leases
+              </button>
+              <button
+                type="button"
+                className="btn"
+                onClick={() => void runLocalAction('/_local/reset', {}, 'Reset & re-seeded local data')}
+              >
+                Reset Seed Data
+              </button>
+            </div>
+          </div>
+        )}
+
         {!isApiConfigured && (
           <div role="status" className="banner banner-info">
             Backend API not connected yet. Run <code>npx ampx sandbox</code> and copy the outputs into{' '}
@@ -199,6 +281,7 @@ export function App() {
           <PointDetailScreen
             pointId={screen.pointId}
             signedIn={signedIn}
+            userRole={userRole}
             onBack={() => setScreen({ name: 'home' })}
             onRequireSignIn={() => setAuthOpen(true)}
             onNotify={notify}
@@ -229,6 +312,7 @@ export function App() {
         {screen.name === 'coordinator' && (
           <CoordinatorScreen
             signedIn={signedIn}
+            userRole={userRole}
             points={points}
             needs={needs}
             onRequireSignIn={() => setAuthOpen(true)}

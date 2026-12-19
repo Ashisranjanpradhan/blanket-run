@@ -1,5 +1,5 @@
 import { fetchAuthSession } from 'aws-amplify/auth';
-import { appConfig, isAuthConfigured } from '../config';
+import { appConfig, getLocalUser, isAuthConfigured, isLocalMode } from '../config';
 
 export type ItemCategory = 'blanket' | 'jacket' | 'sleeping_bag' | 'thermal_wear';
 export type ItemSize = 'S' | 'M' | 'L' | 'XL' | 'CHILD' | 'ONE_SIZE' | 'OTHER';
@@ -130,6 +130,9 @@ export class ApiError extends Error {
 }
 
 async function getBearerToken(): Promise<string | null> {
+  if (isLocalMode) {
+    return getLocalUser()?.token ?? null;
+  }
   if (!isAuthConfigured) return null;
   try {
     const session = await fetchAuthSession();
@@ -189,13 +192,20 @@ async function request<T>(
 export const apiClient = {
   listPoints: () => request<{ points: CollectionPointSummary[] }>('/points'),
 
-  listBundles: (pointId: string, filters?: { category?: string; size?: string }) => {
+  listBundles: (
+    pointId: string,
+    filters?: { category?: string; size?: string },
+    signedIn = false,
+  ) => {
     const params = new URLSearchParams();
     if (filters?.category) params.set('category', filters.category);
     if (filters?.size) params.set('size', filters.size);
     const qs = params.toString();
+    const basePath = signedIn
+      ? `/me/points/${encodeURIComponent(pointId)}/bundles`
+      : `/points/${encodeURIComponent(pointId)}/bundles`;
     return request<{ point: CollectionPointSummary; bundles: BundleItem[] }>(
-      `/points/${encodeURIComponent(pointId)}/bundles${qs ? `?${qs}` : ''}`,
+      `${basePath}${qs ? `?${qs}` : ''}`,
     );
   },
 

@@ -99,13 +99,13 @@ export const handler = async (event: APIGatewayProxyEventV2): Promise<APIGateway
         const currentNeed = (needRes.Item as ShelterNeed | undefined) ?? null;
         const compatibility = evaluateStopDelivery(stop, currentNeed);
 
-        // Case 2: Need closed or deleted -> flag stop and return items to pool
+        // Case 2: Need closed or deleted -> atomically flag stop and return items to pool
         if (compatibility.status === 'NEED_CLOSED') {
           const updatedStops = route.stops.map((s) =>
             s.stopId === stopId ? { ...s, status: 'FLAGGED' as const, warning: compatibility.reason } : s,
           );
-          await Promise.all([
-            transactReleaseClaim({
+          try {
+            await transactReleaseClaim({
               ddb,
               table,
               bundle,
@@ -114,17 +114,23 @@ export const handler = async (event: APIGatewayProxyEventV2): Promise<APIGateway
               action: 'REROUTE_RETURN',
               reason: compatibility.reason,
               now,
-            }),
-            flagStopInRoute({
-              ddb,
-              table,
-              route,
-              updatedStops,
-              routeStatus: computeRouteStatus(updatedStops),
-              userId: auth.userId,
-              now,
-            }),
-          ]);
+              routeFlag: {
+                routeId: route.routeId,
+                volunteerId: auth.userId,
+                updatedStops,
+                routeStatus: computeRouteStatus(updatedStops),
+              },
+            });
+          } catch (err) {
+            if (isTransactionConditionFailure(err)) {
+              throw new HttpError(
+                409,
+                'DELIVERY_CONFLICT',
+                'Bundle or route state changed while returning items; please retry',
+              );
+            }
+            throw err;
+          }
           return {
             statusCode: 200,
             body: { status: 'NEED_CLOSED', warning: compatibility.reason, stops: updatedStops },
@@ -138,8 +144,8 @@ export const handler = async (event: APIGatewayProxyEventV2): Promise<APIGateway
             const updatedStops = route.stops.map((s) =>
               s.stopId === stopId ? { ...s, status: 'FLAGGED' as const, warning } : s,
             );
-            await Promise.all([
-              transactReleaseClaim({
+            try {
+              await transactReleaseClaim({
                 ddb,
                 table,
                 bundle,
@@ -148,17 +154,23 @@ export const handler = async (event: APIGatewayProxyEventV2): Promise<APIGateway
                 action: 'REROUTE_RETURN',
                 reason: compatibility.reason,
                 now,
-              }),
-              flagStopInRoute({
-                ddb,
-                table,
-                route,
-                updatedStops,
-                routeStatus: computeRouteStatus(updatedStops),
-                userId: auth.userId,
-                now,
-              }),
-            ]);
+                routeFlag: {
+                  routeId: route.routeId,
+                  volunteerId: auth.userId,
+                  updatedStops,
+                  routeStatus: computeRouteStatus(updatedStops),
+                },
+              });
+            } catch (err) {
+              if (isTransactionConditionFailure(err)) {
+                throw new HttpError(
+                  409,
+                  'DELIVERY_CONFLICT',
+                  'Bundle or route state changed while rerouting items; please retry',
+                );
+              }
+              throw err;
+            }
             return {
               statusCode: 200,
               body: { status: 'REROUTED', warning, stops: updatedStops },

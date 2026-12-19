@@ -1,10 +1,14 @@
 import type { APIGatewayProxyEventV2, APIGatewayProxyResultV2 } from 'aws-lambda';
 import { HttpError } from './errors';
 
+export type UserRole = 'admin' | 'coordinator' | 'volunteer';
+
 export interface AuthContext {
   userId: string;
   email?: string;
   groups: string[];
+  role: UserRole;
+  isAdmin: boolean;
   isCoordinator: boolean;
 }
 
@@ -61,11 +65,17 @@ export function getOptionalAuth(event: APIGatewayProxyEventV2): AuthContext | nu
       .filter(Boolean);
   }
 
+  const isAdmin = groups.includes('admin');
+  const isCoordinator = isAdmin || groups.includes('coordinator');
+  const role: UserRole = isAdmin ? 'admin' : isCoordinator ? 'coordinator' : 'volunteer';
+
   return {
     userId: claims.sub,
     email: typeof claims.email === 'string' ? claims.email : undefined,
     groups,
-    isCoordinator: groups.includes('coordinator'),
+    role,
+    isAdmin,
+    isCoordinator,
   };
 }
 

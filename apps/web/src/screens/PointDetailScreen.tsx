@@ -7,9 +7,12 @@ import {
 } from '../api/client';
 import { StatusBadge } from '../components/NeedConflictDialog';
 
+import type { UserRole } from '../config';
+
 interface PointDetailScreenProps {
   pointId: string;
   signedIn: boolean;
+  userRole: UserRole;
   onBack: () => void;
   onRequireSignIn: () => void;
   onNotify: (text: string, tone?: 'info' | 'warn' | 'danger') => void;
@@ -19,6 +22,7 @@ interface PointDetailScreenProps {
 export function PointDetailScreen({
   pointId,
   signedIn,
+  userRole,
   onBack,
   onRequireSignIn,
   onNotify,
@@ -34,10 +38,14 @@ export function PointDetailScreen({
 
   const loadBundles = useCallback(async () => {
     try {
-      const data = await apiClient.listBundles(pointId, {
-        category: categoryFilter || undefined,
-        size: sizeFilter || undefined,
-      });
+      const data = await apiClient.listBundles(
+        pointId,
+        {
+          category: categoryFilter || undefined,
+          size: sizeFilter || undefined,
+        },
+        signedIn,
+      );
       setPoint(data.point);
       setBundles(data.bundles);
       setErrorMsg(null);
@@ -46,7 +54,7 @@ export function PointDetailScreen({
     } finally {
       setLoading(false);
     }
-  }, [pointId, categoryFilter, sizeFilter]);
+  }, [pointId, categoryFilter, sizeFilter, signedIn]);
 
   useEffect(() => {
     setLoading(true);
@@ -118,6 +126,24 @@ export function PointDetailScreen({
       onClaimChanged();
     } catch (err) {
       onNotify(err instanceof Error ? err.message : 'Release failed', 'danger');
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const handleForceRelease = async (bundle: BundleItem) => {
+    setBusyId(bundle.bundleId);
+    try {
+      await apiClient.releaseClaim(
+        bundle.bundleId,
+        bundle.pointId,
+        `Force-released by ${userRole}`,
+      );
+      onNotify(`Force-released bundle ${bundle.bundleId} back to available stock.`, 'warn');
+      await loadBundles();
+      onClaimChanged();
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Force release failed', 'danger');
     } finally {
       setBusyId(null);
     }
@@ -266,7 +292,18 @@ export function PointDetailScreen({
                         </>
                       )}
                       {bundle.status === 'CLAIMED' && !bundle.isClaimedByMe && (
-                        <span className="subtitle">Claimed by another volunteer</span>
+                        userRole === 'admin' || userRole === 'coordinator' ? (
+                          <button
+                            type="button"
+                            className="btn"
+                            disabled={busyId === bundle.bundleId}
+                            onClick={() => void handleForceRelease(bundle)}
+                          >
+                            Force release ({userRole})
+                          </button>
+                        ) : (
+                          <span className="subtitle">Claimed by another volunteer</span>
+                        )
                       )}
                     </div>
                   </article>
