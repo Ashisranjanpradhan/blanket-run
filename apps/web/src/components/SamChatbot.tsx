@@ -1,20 +1,22 @@
 import { apiClient } from '../api/client';
-import { useState, type FormEvent } from 'react';
-import type { CollectionPointSummary, ShelterNeedItem } from '../api/client';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { answerSam, type SamData } from './samAnswers';
 
 type Lang = 'en' | 'hi' | 'es' | 'fr';
 
-interface SamChatbotProps {
-  assistant?: boolean;
-  task?: string;
-  points: CollectionPointSummary[];
-  needs: ShelterNeedItem[];
+interface SamChatbotProps extends SamData {
+  synced: number;
+  stale: boolean;
+  refresh: () => Promise<void>;
 }
 
 interface ChatMessage {
   id: string;
   sender: 'sam' | 'user';
   text: string;
+  question?: string;
+  intent?: string;
+  language?: Lang;
 }
 
 const COPY: Record<
@@ -25,75 +27,61 @@ const COPY: Record<
     placeholder: string;
     send: string;
     openBtn: string;
-    stockReply: (bundles: number, pts: number) => string;
-    needsReply: (items: number) => string;
     leaseReply: string;
     defaultReply: string;
   }
 > = {
   en: {
-    title: 'Sam the Saviour',
+    title: 'Sam the Savior',
     greeting:
-      'Hi! I am Sam the Saviour. Ask me about available bundles, shelter needs, or lease extensions.',
+      'Hi! I am Sam the Savior. Ask about stock, urgent needs, deliveries or alerts. Answers update with the dashboard.',
     placeholder: 'Ask Sam anything...',
     send: 'Send',
-    openBtn: '💬 Sam the Saviour',
-    stockReply: (b, p) =>
-      `There are currently ${b} available bundle(s) across ${p} collection point(s).`,
-    needsReply: (i) =>
-      `Shelters currently have ${i} open item(s) needed. Check the Home or Map view to prioritize urgent needs.`,
+    openBtn: '💬 Sam the Savior',
     leaseReply:
       'Check the pickup deadline in My deliveries. Choose Request more time before it expires.',
     defaultReply:
-      'I can help with live stock, shelter needs, routes, and lease alarms. Try asking about "stock", "needs", or "lease"!',
+      'Try “Latest updates”, “Critical needs”, “Stock”, “Matches”, “My deliveries”, “History”, “Alerts”, “Capacity”, “Hours” or “How do I donate?” I can explain actions but cannot perform them.',
   },
   hi: {
-    title: 'सैम द सेवियर (Sam the Saviour)',
+    title: 'सैम द सेवियर (Sam the Savior)',
     greeting: 'नमस्ते! मैं सैम द सेवियर हूँ। मुझसे उपलब्ध बंडल, शेल्टर की ज़रूरतों या लीज़ बढ़ाने के बारे में पूछें।',
     placeholder: 'सैम से कुछ भी पूछें...',
     send: 'भेजें',
     openBtn: '💬 सैम द सेवियर',
-    stockReply: (b, p) => `अभी ${p} कलेक्शन पॉइंट पर ${b} बंडल उपलब्ध हैं।`,
-    needsReply: (i) => `शेल्टर में अभी ${i} आइटम की आवश्यकता है। प्राथमिकता देखने के लिए होम या मैप व्यू देखें।`,
-    leaseReply: 'क्लेम की लीज़ 45 मिनट की होती है। आप My Route या अलार्म बैनर से लीज़ बढ़ा सकते हैं।',
+    leaseReply: 'Deliveries में समय सीमा से पहले Request more time चुनें।',
     defaultReply:
       'मैं लाइव स्टॉक, शेल्टर की ज़रूरतों, रूट और लीज़ अलार्म में मदद कर सकता हूँ। "stock", "needs" या "lease" पूछें!',
   },
   es: {
-    title: 'Sam el Salvador (Sam the Saviour)',
+    title: 'Sam el Salvador (Sam the Savior)',
     greeting:
-      '¡Hola! Soy Sam the Saviour. Pregúntame sobre paquetes disponibles, necesidades de refugios o extensiones.',
+      '¡Hola! Soy Sam the Savior. Pregúntame sobre paquetes disponibles, necesidades de refugios o extensiones.',
     placeholder: 'Pregunta a Sam...',
     send: 'Enviar',
-    openBtn: '💬 Sam the Saviour',
-    stockReply: (b, p) =>
-      `Actualmente hay ${b} paquete(s) disponible(s) en ${p} punto(s) de recolección.`,
-    needsReply: (i) =>
-      `Los refugios necesitan ${i} artículo(s) actualmente. Revisa la vista de Inicio o Mapa.`,
-    leaseReply:
-      'Las reservas duran 45 minutos. Puedes extenderlas desde Mi Ruta o la alerta de vencimiento.',
+    openBtn: '💬 Sam the Savior',
+    leaseReply: 'En Deliveries, elige Request more time antes del vencimiento.',
     defaultReply:
       'Puedo ayudarte con inventario, necesidades, rutas y alertas. ¡Pregunta por "stock", "needs" o "lease"!',
   },
   fr: {
-    title: 'Sam le Sauveur (Sam the Saviour)',
+    title: 'Sam le Sauveur (Sam the Savior)',
     greeting:
-      'Bonjour ! Je suis Sam the Saviour. Posez-moi des questions sur les stocks, les besoins ou les délais.',
+      'Bonjour ! Je suis Sam the Savior. Posez-moi des questions sur les stocks, les besoins ou les délais.',
     placeholder: 'Demandez à Sam...',
     send: 'Envoyer',
-    openBtn: '💬 Sam the Saviour',
-    stockReply: (b, p) =>
-      `Il y a actuellement ${b} lot(s) disponible(s) dans ${p} point(s) de collecte.`,
-    needsReply: (i) =>
-      `Les refuges ont besoin de ${i} article(s) actuellement. Consultez l'accueil ou la carte.`,
-    leaseReply:
-      'Les réservations durent 45 minutes. Prolongez-les depuis Mon Itinéraire ou la bannière d’alerte.',
+    openBtn: '💬 Sam the Savior',
+    leaseReply: 'Dans Deliveries, choisissez Request more time avant l’échéance.',
     defaultReply:
       'Je peux vous aider avec le stock, les besoins, les itinéraires et les alertes. Demandez "stock", "needs" ou "lease" !',
   },
 };
 
-export function SamChatbot({ points, needs, task, assistant }: SamChatbotProps) {
+export function SamChatbot(props: SamChatbotProps) {
+  const { synced, stale, refresh } = props;
+  const assistant = props.workspace?.assistant;
+  const [busy, setBusy] = useState(false);
+  const log = useRef<HTMLDivElement>(null);
   const [open, setOpen] = useState(false);
   const [lang, setLang] = useState<Lang>('en');
   const [input, setInput] = useState('');
@@ -112,62 +100,58 @@ export function SamChatbot({ points, needs, task, assistant }: SamChatbotProps) 
   };
 
   const [useModel, optIn] = useState(false);
-  const handleSend = async (e: FormEvent) => {
-    e.preventDefault();
-    const trimmed = input.trim();
-    if (!trimmed) return;
+  useEffect(() => {
+    const box = log.current;
+    if (box && box.lastElementChild instanceof HTMLElement)
+      box.scrollTop = box.lastElementChild.offsetTop;
+  }, [messages, open]);
 
+  async function ask(question: string) {
+    const trimmed = question.trim();
+    if (!trimmed || busy) return;
+    setBusy(true);
     setInput('');
-    let lower = trimmed.toLowerCase();
-    if (assistant && useModel) {
-      try {
-        const r = await apiClient.action('assistant', { question: trimmed }, crypto.randomUUID());
-        if (r.intent !== 'unknown') lower = String(r.intent);
-      } catch {
-        /* Local keyword routing stays available when the model is offline. */
-      }
-    }
-    const totalBundles = points.reduce((sum, p) => sum + p.availableCount, 0);
-    const totalNeeds = needs.reduce((sum, n) => sum + n.openQty, 0);
-
-    let reply = t.defaultReply;
-    if (/urgent|critical|urgente|critique/.test(lower))
-      reply =
-        needs
-          .filter((n) => n.urgency === 'CRITICAL')
-          .map((n) => n.shelterName + ' · ' + n.openQty + ' × ' + n.category)
-          .join(' / ') || t.needsReply(0);
-    else if (/route|task|delivery|pickup|livraison|ruta|entrega|मार्ग/.test(lower) && task) {
-      reply = task;
-    } else if (
-      lower.includes('stock') ||
-      lower.includes('bundle') ||
-      lower.includes('स्टॉक') ||
-      lower.includes('paquete')
-    ) {
-      reply = t.stockReply(totalBundles, points.length);
-    } else if (
-      lower.includes('need') ||
-      lower.includes('shelter') ||
-      lower.includes('जरूरत') ||
-      lower.includes('refugio')
-    ) {
-      reply = t.needsReply(totalNeeds);
-    } else if (
-      lower.includes('lease') ||
-      lower.includes('alarm') ||
-      lower.includes('time') ||
-      lower.includes('लीज़')
-    ) {
-      reply = task ?? t.leaseReply;
-    }
-
     setMessages((prev) => [
-      ...prev,
+      ...prev.slice(-19),
       { id: crypto.randomUUID(), sender: 'user', text: trimmed },
-      { id: crypto.randomUUID(), sender: 'sam', text: reply },
     ]);
-  };
+    let intent = '';
+    try {
+      const updating = refresh();
+      if (assistant && useModel) {
+        try {
+          const r = await apiClient.action('assistant', { question: trimmed }, crypto.randomUUID());
+          intent = String(r.intent);
+        } catch {
+          // Local answers work without the optional classifier.
+        }
+      }
+      await updating;
+      setMessages((prev) => [
+        ...prev,
+        {
+          id: crypto.randomUUID(),
+          sender: 'sam',
+          text: '',
+          question: trimmed,
+          intent,
+          language: lang,
+        },
+      ]);
+    } finally {
+      setBusy(false);
+    }
+  }
+  function handleSend(e: FormEvent) {
+    e.preventDefault();
+    void ask(input);
+  }
+  function renderMessage(m: ChatMessage) {
+    if (!m.question) return m.text;
+    const copy = COPY[m.language ?? lang];
+    if (!synced) return 'Waiting for dashboard data.';
+    return answerSam(m.question, props, copy.defaultReply, copy.leaseReply, m.intent, m.language);
+  }
 
   if (!open) {
     return (
@@ -196,7 +180,8 @@ export function SamChatbot({ points, needs, task, assistant }: SamChatbotProps) 
         position: 'fixed',
         bottom: '1.25rem',
         right: '1.25rem',
-        width: 'min(340px, 90vw)',
+        width: 'min(400px, 90vw)',
+        maxHeight: 'calc(100dvh - 3rem)',
         maxWidth: 'calc(100vw - 2rem)',
         background: '#ffffff',
         border: '1px solid #cbd5e1',
@@ -249,10 +234,25 @@ export function SamChatbot({ points, needs, task, assistant }: SamChatbotProps) 
         </div>
       </div>
 
+      <small
+        role="status"
+        style={{ padding: '0.4rem 0.75rem', color: stale ? '#9a3412' : '#334155' }}
+      >
+        {stale
+          ? 'Refresh failed · data may be stale'
+          : busy
+            ? 'Checking for updates…'
+            : synced
+              ? 'Updated ' + new Date(synced).toLocaleTimeString()
+              : 'Waiting for data'}
+      </small>
       <div
+        ref={log}
+        role="log"
         style={{
+          position: 'relative',
           padding: '0.75rem',
-          height: '240px',
+          height: '300px',
           overflowY: 'auto',
           display: 'flex',
           flexDirection: 'column',
@@ -269,33 +269,69 @@ export function SamChatbot({ points, needs, task, assistant }: SamChatbotProps) 
               color: m.sender === 'user' ? '#fff' : '#0f172a',
               padding: '0.45rem 0.7rem',
               borderRadius: '10px',
-              maxWidth: '85%',
+              maxWidth: '92%',
+              whiteSpace: 'pre-wrap',
+              overflowWrap: 'anywhere',
               fontSize: '0.85rem',
             }}
           >
-            {m.text}
+            {renderMessage(m)}
           </div>
         ))}
       </div>
 
+      {lang === 'en' && (
+        <div style={{ display: 'flex', gap: '0.3rem', padding: '0.45rem', flexWrap: 'wrap' }}>
+          {[
+            'Updates',
+            'Stock',
+            'Critical needs',
+            ...(props.workspace ? ['Deliveries', 'Alerts'] : ['Hours']),
+          ].map((q) => (
+            <button
+              type="button"
+              className="btn"
+              style={{ padding: '0.3rem', fontSize: '0.78rem' }}
+              key={q}
+              disabled={busy}
+              onClick={() => void ask(q)}
+            >
+              {q}
+            </button>
+          ))}
+        </div>
+      )}
       {assistant && (
         <label>
-          <input type="checkbox" checked={useModel} onChange={(e) => optIn(e.target.checked)} /> Send
-          questions to Bedrock for intent detection. Omit personal details.
+          <input type="checkbox" checked={useModel} onChange={(e) => optIn(e.target.checked)} />{' '}
+          Send questions to Bedrock for intent detection. Omit personal details.
         </label>
       )}
       <form
         onSubmit={handleSend}
-        style={{ display: 'flex', gap: '0.4rem', padding: '0.5rem', borderTop: '1px solid #e2e8f0' }}
+        style={{
+          display: 'flex',
+          gap: '0.4rem',
+          padding: '0.5rem',
+          borderTop: '1px solid #e2e8f0',
+        }}
       >
         <input
           type="text"
+          maxLength={500}
+          aria-label="Ask Sam"
           value={input}
           onChange={(e) => setInput(e.target.value)}
           placeholder={t.placeholder}
-          style={{ flex: 1, padding: '0.4rem 0.6rem', borderRadius: '6px', border: '1px solid #cbd5e1' }}
+          style={{
+            minWidth: 0,
+            flex: 1,
+            padding: '0.4rem 0.6rem',
+            borderRadius: '6px',
+            border: '1px solid #cbd5e1',
+          }}
         />
-        <button type="submit" className="btn btn-primary">
+        <button disabled={busy} type="submit" className="btn btn-primary">
           {t.send}
         </button>
       </form>

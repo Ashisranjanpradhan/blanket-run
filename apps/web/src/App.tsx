@@ -248,20 +248,6 @@ export function App() {
     go(shelter ? 'requests' : 'find/' + id);
     if (!account) open(true);
   };
-  const current = w?.runs.find((a) => a.volunteerId === w.me.userId && active(a));
-  const task =
-    current && w
-      ? current.qty +
-        ' × ' +
-        pretty(current.category) +
-        ' · ' +
-        pretty(current.status) +
-        ' · ' +
-        w.points.find((p) => p.pointId === current.pointId)?.name +
-        ' → ' +
-        w.shelters.find((s) => s.shelterId === current.shelterId)?.name +
-        (current.leaseExpiresAt ? ' · ' + stamp(current.leaseExpiresAt) : '')
-      : undefined;
   const logout = async () => {
     if (isLocalMode) clearLocalUser();
     else await signOut();
@@ -289,7 +275,6 @@ export function App() {
             Blanket Run
           </button>
           <div className="btn-group">
-            {isLocalMode && <small>Local demo</small>}
             {w && (
               <span className="badge badge-ok">
                 {w.me.name} · {w.me.role}
@@ -429,8 +414,11 @@ export function App() {
         key={account ?? 'guest'}
         points={points}
         needs={needs}
-        assistant={w?.assistant}
-        task={task}
+        shelters={shelters}
+        workspace={w}
+        synced={synced}
+        stale={!!error}
+        refresh={load}
       />
     </>
   );

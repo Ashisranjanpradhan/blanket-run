@@ -17,7 +17,10 @@ test('B01 • reserve, reload, collect, hand over, confirm in a second session',
 }) => {
   await login(page, 'Volunteer 1');
   await expect(button(page, 'Inventory')).toHaveCount(0);
-  const card = page.locator('article').filter({ hasText: 'bnd-001' }).filter({ hasText: 'Railway' });
+  const card = page
+    .locator('article')
+    .filter({ hasText: 'bnd-001' })
+    .filter({ hasText: 'Railway' });
   await card.getByRole('button', { name: 'Accept delivery' }).click();
   await expect(button(page, 'Confirm pickup')).toBeVisible();
   await page.getByText(/Plan my trip/).click();
@@ -103,4 +106,35 @@ test('B05 • admin binds an existing volunteer to a shelter', async ({ page }) 
     page.locator('article').filter({ hasText: 'Interstate Bus Terminal Care' }).first(),
   ).toBeVisible();
   await expect(button(page, 'Users')).toHaveCount(0);
+});
+
+test('Sam refreshes answers and isolates private updates across sign-out', async ({ page }) => {
+  await login(page, 'Volunteer 1');
+  await expect(page.getByText('Local demo', { exact: true })).toHaveCount(0);
+  const openSam = page.getByRole('button', { name: /Sam the Savior/ });
+  const chat = page.getByRole('complementary', { name: 'Sam the Savior' });
+  const log = chat.getByRole('log');
+  await openSam.click();
+  await chat.getByRole('button', { name: 'Stock', exact: true }).click();
+  await expect(log).toContainText('20 available bundles');
+  await chat.getByRole('button', { name: 'Deliveries', exact: true }).click();
+  await expect(log).toContainText('No matching deliveries');
+  await button(page, 'Close chatbot').click();
+  const card = page
+    .locator('article')
+    .filter({ hasText: 'bnd-001' })
+    .filter({ hasText: 'Railway' });
+  await card.getByRole('button', { name: 'Accept delivery' }).click();
+  await expect(button(page, 'Confirm pickup')).toBeVisible();
+  await openSam.click();
+  await expect(log).toContainText('19 available bundles');
+  await expect(log).toContainText('bnd-001 · reserved');
+  await button(page, 'Close chatbot').click();
+  await button(page, 'Sign out').click();
+  await expect(button(page, 'Sign in')).toBeVisible();
+  await openSam.click();
+  await expect(log).not.toContainText('bnd-001');
+  await chat.getByRole('textbox').fill('My deliveries');
+  await chat.getByRole('button', { name: 'Send' }).click();
+  await expect(log).toContainText('Sign in to see');
 });

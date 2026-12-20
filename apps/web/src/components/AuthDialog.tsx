@@ -346,7 +346,7 @@ export function AuthDialog({ open, onClose, onSignedIn }: AuthDialogProps) {
                 disabled={submitting}
                 onClick={() => void handleLocalGoogle()}
               >
-                Continue with Google (local demo)
+                Simulate Google sign-in
               </button>
 
               <hr style={{ border: 0, borderTop: '1px solid #e2e8f0', width: '100%', margin: '0.1rem 0' }} />

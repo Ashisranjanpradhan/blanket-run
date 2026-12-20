@@ -30,7 +30,7 @@ Blanket Run provides a unified, concurrency-safe platform for **donors/coordinat
    - **Admin Operations Overview:** Tracks *Orders in Progress*, *Open Requests (Items)*, *Pending Pickups (Bundles)*, and the *Volunteer Roster* (availability & location).
    - **Manual Fulfillment:** Lists open orders sorted by criticality (`HIGH` → `MEDIUM` → `LOW`) with direct **Manual Fulfill (-1)** controls.
    - **Work Summary Report:** Layman-friendly **Daily / Weekly / Monthly** dropdown with color-coded metrics and horizontal bar charts.
-7. **Multilingual Assistant — "Sam the Saviour" (`SamChatbot`):**
+7. **Multilingual Assistant — "Sam the Savior" (`SamChatbot`):**
    - Floating multilingual chatbot (`EN`, `HI`, `ES`, `FR`) helping volunteers and coordinators query live stock, shelter needs, routes, and lease rules.
 
 ## 3. Technical Architecture

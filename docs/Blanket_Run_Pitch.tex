@@ -1,0 +1,231 @@
+% Blanket Run | Standalone pitch and engineering brief
+% Compile with Tectonic or upload this file as main.tex in Overleaf (XeLaTeX).
+% No external images, bibliography files, credentials or data files required.
+\documentclass[11pt,a4paper]{article}
+\usepackage[left=22mm,right=22mm,top=24mm,bottom=24mm,headheight=16pt]{geometry}
+\usepackage{lmodern,xcolor,tabularx,fancyhdr,hyperref}
+\definecolor{ink}{HTML}{142F40}
+\definecolor{sea}{HTML}{006A63}
+\definecolor{wash}{HTML}{E9F5F1}
+\definecolor{muted}{HTML}{455E6B}
+\hypersetup{colorlinks=true,urlcolor=sea,linkcolor=sea,pdftitle={Blanket Run | Project pitch and engineering brief},pdfauthor={Blanket Run}}
+\pagestyle{fancy}\fancyhf{}
+\fancyhead[L]{\sffamily\bfseries\color{sea}BLANKET RUN}
+\fancyhead[R]{\sffamily\small\color{muted}WINTER RELIEF \quad / \quad PROJECT PITCH}
+\fancyfoot[L]{\sffamily\small\color{muted}Bharat Builds Tour \enspace / \enspace Winter Hacks}
+\fancyfoot[R]{\sffamily\bfseries\color{sea}\thepage}
+\renewcommand{\headrulewidth}{0.3pt}
+\linespread{1.06}
+\setlength{\parindent}{0pt}\setlength{\parskip}{6pt}
+\renewcommand{\arraystretch}{1.26}
+\newcolumntype{Y}{>{\raggedright\arraybackslash}X}
+\newcolumntype{L}[1]{>{\raggedright\arraybackslash}p{#1}}
+\newcommand{\topic}[2]{\phantomsection\pdfbookmark[1]{#2}{#1}%
+{\sffamily\bfseries\small\color{sea}#1\par}\vspace{2pt}%
+{\sffamily\bfseries\fontsize{23}{26}\selectfont #2\par}\vspace{3pt}}
+\newcommand{\sub}[1]{\par\vspace{5pt}{\sffamily\large\bfseries\color{sea}#1\par}\nopagebreak}
+\newcommand{\boxtext}[1]{\par\begingroup\setlength{\fboxsep}{10pt}%
+\noindent\colorbox{wash}{\parbox{\dimexpr\linewidth-2\fboxsep\relax}{\raggedright #1}}\par\endgroup}
+\newcommand{\cue}[2]{\par\textsf{\textbf{\color{sea}#1}}\quad\textit{#2}\par}
+\newcommand{\key}[1]{\textsf{\textbf{#1}}}
+\newcommand{\repo}{\href{https://github.com/Ashisranjanpradhan/blanket-run}{github.com/Ashisranjanpradhan/blanket-run}}
+\begin{document}
+\color{ink}\raggedright
+\topic{01 / EXECUTIVE BRIEF}{Blanket Run}
+{\sffamily\Large From a donated blanket to a confirmed receipt.\par}
+\bigskip
+\boxtext{\key{The pitch in one sentence}\par
+Blanket Run helps collection points, volunteers and shelters agree on what is available, who is carrying it and how much the shelter actually received.}
+\sub{Where coordination breaks down}
+Imagine a shelter asks for 30 blankets. Two volunteers see the same message and head for the same ten blankets. A third volunteer hears that the shelter has enough and stops collecting. Which message should the coordinator trust?
+
+A shared list can show that a donation exists. The hard part is keeping three facts consistent while people act at the same time. What can still be collected? How many items are already promised? How many has the shelter accepted?
+\sub{What changes for each participant}
+\begin{tabularx}{\linewidth}{@{}L{33mm}YY@{}}
+\key{Participant}&\key{Decision}&\key{Evidence in the app}\\ \hline
+Coordinator & What can we release? & Inspected bundles, availability and outstanding issues.\\
+Volunteer & Where can I help now? & Compatible requests, pickup deadlines and assigned stops.\\
+Shelter operator & What is still needed? & Open quantities, commitments and accepted receipts.\\
+Administrator & Who can confirm receipt? & Staff roles and the operator's linked shelter.\\
+\end{tabularx}
+\sub{What we can demonstrate}
+A local test sends 50 attempts for one bundle. One succeeds. A separate scenario follows 100 donated blankets through a change in demand and accounts for all 100. Both use controlled fixtures. Field impact still needs a pilot.
+\vfill
+\key{Presentation guide}\quad Page 2 is the spoken pitch. Pages 3--6 explain the workflow, architecture, data and decision methods. Page 7 covers validation. Page 8 prepares the team for questions and a pilot.
+
+{\small\key{Project repository}\quad\repo\par}
+\newpage
+\topic{02 / SPEAKER SCRIPT}{A live pitch in under three minutes}
+{\small\color{muted}Read the paragraphs aloud. Italics are screen cues. Rehearse with two independent browser sessions and a fresh local dataset. Allow time for clicks.\par}
+\cue{0:00--0:22}{Show Overview and the Old Railway Night Shelter request.}
+It is a cold evening. A shelter needs 30 blankets. Two volunteers head for the same ten, and the coordinator has no way to tell whether either volunteer delivered them. Blanket Run takes that confusion out of the handoff.
+\cue{0:22--0:48}{Open Find deliveries as Volunteer 1. Locate bnd-001 for Railway.}
+Here are ten blankets at St. Jude Community Hall. The shelter needs this type and size, the bundle fits the remaining request, and the volunteer can carry it. We rank eligible deliveries by urgency, deadline and distance so the volunteer can choose where to help.
+\cue{0:48--1:15}{Choose Accept delivery. Show Deliveries and the pickup deadline.}
+When I accept, the app reserves this bundle and commits ten items to Railway. The shelter still needs 30, but only 20 are free for another volunteer to promise. In our local test, we sent 50 competing requests for the same bundle. Exactly one succeeded.
+\cue{1:15--1:44}{Choose Confirm pickup, then Confirm handover. Pause at awaiting receipt.}
+Once I collect the blankets, they stay in my custody. A timer cannot put them back on a warehouse shelf. If demand changes, we can redirect them or arrange a return. At the shelter, I record the handover. We still need the receiver to tell us what arrived.
+\cue{1:44--2:08}{In the Railway shelter session, refresh Deliveries and confirm ten.}
+The shelter accepts ten. Now 20 are outstanding, the volunteer's load drops, and the completed delivery appears in History. If the shelter accepts fewer, we track the remainder until it is physically inspected.
+\cue{2:08--2:33}{Show History, then open Sam the Savior and choose Updates.}
+Sam summarizes current needs and alerts using the same permissions as the dashboard. Our local demo runs the delivery rules on test data. The AWS design uses Cognito for identity, Lambda for decisions and DynamoDB transactions to keep the records together.
+\cue{2:33--2:50}{Return to the confirmed receipt or the completed History entry.}
+Our next step is a pilot with one collection point and two shelters. We want to measure how often volunteers arrive to find stock missing and how long urgent requests take to reach a confirmed receipt. We are looking for a relief partner to run that pilot.
+\vfill
+\boxtext{\key{Before you go on stage}\quad Use a regular window for Volunteer 1 and a private window for Railway shelter. Check that \texttt{bnd-001} is available and that the request starts at 30. The script assumes optional codes are off. Refresh the shelter view after handover and the volunteer's History after receipt. If the network fails, show a previously recorded run and identify it as a recording.}
+\newpage
+\topic{03 / OPERATING MODEL}{Follow one bundle from shelf to shelter}
+\sub{Before a volunteer arrives}
+\key{1. Set up the network.} A coordinator registers locations, hours and addresses. An administrator links a shelter operator to a receiving site. Volunteers set availability and carrying capacity in Profile.
+
+\key{2. Inspect the donation.} In Inventory, record received and accepted quantities separately. Group accepted items by category, size and condition. A coordinator can split an available bundle to fit a smaller request. Rejected items stay off the shelf.
+
+\key{3. Publish demand.} A shelter or coordinator enters the cumulative quantity needed, urgency, deadline and any minimum condition. The total includes items already received. A volunteer chooses an eligible bundle, or a coordinator sends a ten-minute offer. An offer alone does not reserve stock.
+\sub{What each action changes}
+For this example, start with one ten-blanket bundle and a request for 30. The counts below are items for this request. The shelf column covers only this bundle.
+\begin{tabularx}{\linewidth}{@{}Yrrrrr@{}}
+\key{After action}&\key{Shelf}&\key{Committed}&\key{Accepted}&\key{Open}&\key{Free to assign}\\ \hline
+Donation logged &10&0&0&30&30\\
+Delivery accepted &0&10&0&30&20\\
+Pickup confirmed &0&10&0&30&20\\
+Handover recorded &0&10&0&30&20\\
+Receipt confirmed &0&0&10&20&20\\
+\end{tabularx}
+\boxtext{\key{Open demand} equals the requested total less accepted items.\\
+\key{Free to assign} equals open demand less commitments, floored at zero.\\
+A pickup changes custody. It never deducts the same bundle twice.}
+\sub{When the plan changes}
+\key{Missed pickup.} An expired offer lapses. Expiring an uncollected reservation releases its stock, commitment and assigned load. A collected bundle stays with its driver.
+
+\key{Lower demand.} If a revised request cannot cover commitments, pause pickup or handover. Review the affected delivery, redirect it to a compatible request, cancel before pickup or arrange a physical return.
+
+\key{Short receipt.} If a receiver accepts eight of ten, record eight and a reason. The driver remains responsible for two. A coordinator inspects the return and separates reusable stock from damage before closing it.
+\newpage
+\topic{04 / SYSTEM DESIGN}{How the application fits together}
+\boxtext{\key{Demonstrated locally}\quad React and Vite call a local TypeScript HTTP server with seeded, in-memory records and test identities. The server runs application handlers. Restarting it resets local data. This mode does not establish cloud performance, persistence or IAM behavior.}
+\sub{AWS deployment architecture defined in the repository}
+\begin{center}
+\begin{minipage}{0.94\linewidth}
+\centering
+\key{Browser \enspace / \enspace React, TypeScript and Vite}\\
+Overview, map, dispatch, deliveries, reports and Sam\\
+$\downarrow$\quad HTTPS requests with a token for private actions\\[3pt]
+\key{API Gateway HTTP API \enspace + \enspace Cognito}\\
+Public reads and JWT-authorized workspace and command routes\\
+$\downarrow$\quad Route to handler\\[3pt]
+\key{AWS Lambda}\\
+Read summaries, check roles, validate versions and apply delivery rules\\
+$\downarrow$\quad Conditional transactional writes\\[3pt]
+\key{DynamoDB}\\
+Inventory, requests, assignments, profiles, receipts, inbox and audit history
+\end{minipage}
+\end{center}
+\sub{Supporting services and boundaries}
+\key{Provisioning.} Amplify Gen 2 and AWS CDK define the backend in \texttt{amplify/backend.ts}. Amplify Hosting is the planned web delivery path. Live deployment and cloud verification are pending.
+
+\key{Expiry and visibility.} EventBridge schedules the expiry Lambda every five minutes. Commands check deadlines even between sweeps. CloudWatch error alarms support operations. The dashboard polls every 15 seconds when signed in and every 30 seconds for guests. It also refreshes on focus.
+
+\key{Notifications.} The application inbox stores updates. When configured, DynamoDB Streams feeds a notification Lambda that publishes to mapped SNS topics. External delivery requires separate setup and testing.
+
+\key{Access.} Public users can browse stock and needs. Volunteers see their assignments. Shelter operators see incoming work for their linked site. Coordinators see network operations. Administrators manage user access. The server enforces these boundaries on protected operations.
+\vfill
+{\small\color{muted}Source guide\quad \texttt{apps/web/src/App.tsx} connects the interface. \texttt{scripts/local-server.ts} runs local services. \texttt{amplify/functions/operations/} contains the workflow rules.\par}
+\newpage
+\topic{05 / DATA AND APIs}{How one reservation wins}
+\sub{Database design}
+The AWS design uses a single on-demand DynamoDB table. Partition and sort keys group related records. A secondary index supports list views such as open needs. The list helps users discover a match. The write must still check the records that authorize it.
+\begin{tabularx}{\linewidth}{@{}L{41mm}Y@{}}
+\key{Record group}&\key{Question it answers}\\ \hline
+Point and bundle & What stock is on hand, in what condition, and which assignment controls it?\\
+Shelter and need & How much is requested, accepted and committed for each category and size?\\
+Person and assignment & Who can act, how much can they carry, and what stage has this delivery reached?\\
+Receipt and return & How much was accepted, returned, damaged or restored after inspection?\\
+Inbox, audit and retry & Who should be notified, what changed, and has this command already succeeded?\\
+\end{tabularx}
+\sub{API contract for the demonstration}
+\key{Browse.} \texttt{GET /points}, \texttt{GET /points/\{id\}/bundles} and \texttt{GET /needs} expose summaries and available options.
+
+\key{Load work.} \texttt{GET /workspace} returns a role-filtered snapshot. Staff can use \texttt{GET /reports} with a time range and cursor for audit pages.
+
+\key{Change state.} \texttt{POST /actions/\{action\}} accepts JSON. The principal actions are \texttt{donation}, \texttt{request}, \texttt{reserve}, \texttt{pickup}, \texttt{handover} and \texttt{receipt}. A reservation supplies the point, bundle, shelter, bundle version and need version. Later steps identify the assignment and its version.
+\sub{What happens when two people click together}
+\key{Read and validate.} Verify the user, current bundle, compatible need and driver capacity. Each volunteer may have seen the same available bundle.
+
+\key{Commit together.} Compare versions and update the bundle, point counter, demand commitment, driver load and assignment in one transaction with the audit and retry records. A conflicting writer must refresh and choose again.
+
+\boxtext{\key{A timeout is different from a conflict.} If the response is lost, retry the identical body with the same \texttt{Idempotency-Key}. A changed body with that key is rejected. After a version conflict, fetch current data and use a fresh key for a new decision.}
+\newpage
+\topic{06 / DECISION METHODS}{How we choose the next delivery}
+\sub{Match the right items first}
+The app compares each available bundle with open requests. Category and size must match, condition must meet the minimum, the deadline must still be valid and the uncommitted quantity must cover the bundle. If partial fulfillment is disabled, the bundle must exactly fill the remaining quantity.
+
+Eligible pairs are ordered by urgency, then deadline, then estimated distance. When a recent volunteer position is available, the estimate includes travel to pickup. The driver must be available and have enough unused capacity.
+\boxtext{\key{Example}\quad A critical request has five blankets free to assign. A ten-blanket bundle cannot go there as a whole. A coordinator can split an available bundle into two lots of five and offer one. This protects the shelter from excess stock and leaves the other five available.}
+\sub{Plan the trip}
+The planner considers up to ten actionable visits, orders pickups before their drops and checks deadlines. The local estimate uses straight-line distance at an assumed 25 km/h. Opening hours, queues and live traffic need human review.
+
+An optional OSRM-compatible routing service can supply road estimates when configured and the user chooses to share coordinates. The map uses Leaflet. A saved position is used for ranking for up to one hour.
+\sub{Anticipate shortages}
+Reports group stock and unmet demand by item and size. For a selected history window, the forecast sums positive request increases and scales that daily rate to seven days, rounding up. The projected gap is unmet uncommitted demand plus that estimate less available units, floored at zero.
+
+For example, 14 new items of demand over seven days suggest 14 more in the next week. With 12 uncommitted items needed now and 20 available, the projected shortage is six. A sudden cold wave could invalidate the estimate.
+\sub{Explain the situation with Sam the Savior}
+Sam answers questions about stock, critical needs, alerts, deliveries and next steps. A question triggers a refresh. Answers follow dashboard updates and flag stale data. Signing out clears private chat context.
+
+Local replies use rules and the current authorized snapshot. Optional Amazon Bedrock classifies the question with consent. Sam cannot change inventory, issue commands or guarantee an answer to every question.
+\vfill
+{\small\color{muted}Implementation\quad \texttt{model.ts} defines compatibility. The web app uses \texttt{planning.ts}, \texttt{forecast.ts} and \texttt{samAnswers.ts} for the three decision aids.\par}
+\newpage
+\topic{07 / VERIFICATION}{What we tested and what passed}
+\boxtext{\key{52 local checks passed}\quad 22 unit tests, 18 API workflow tests and 12 browser runs. The browser total covers six scenarios on desktop and the same six on an emulated mobile viewport. The web build and lint checks also passed.}
+\sub{Test method}
+\key{Unit tests / Vitest.} Exercise business rules and edge conditions in isolation. Cover planning, forecasting and integration behavior using controlled inputs and mocks where needed.
+
+\key{API workflows / Node test runner.} Reset the seeded in-memory service between cases. Send commands as different users and compare resulting stock, request commitments, driver load and receipts. Check conflict responses as well as successful writes.
+
+\key{Browser journeys / Playwright.} Drive Chrome through the visible controls, including a separate shelter session. Check reloads, role separation, inventory and reports, mobile browsing, demand edits, account binding and Sam's response to a new reservation and sign-out.
+\sub{Tests worth showing a judge}
+\begin{tabularx}{\linewidth}{@{}L{31mm}Y@{}}
+\key{Scenario}&\key{Expected and observed locally}\\ \hline
+E01 / Account for stock & Receive 100 blankets. Railway reduces demand from 30 to 15. Redirect ten to Bus Terminal and split a lot to finish Railway. The original 100 reconcile to 75 available and 25 accepted.\\
+E02 / Race & Two volunteers submit 50 competing requests for one ten-item bundle. One succeeds, 49 conflict and only ten are committed.\\
+E03 / Retry & Parallel copies of one intake with the same key produce a single receipt. Changing the payload with that key fails.\\
+E18 / Verification & With codes enabled, test wrong attempts, replacement codes and separation of pickup from handover.\\
+Browser / Sam & Reserving one bundle changes the displayed total from 20 to 19. After sign-out the previous assignment disappears from chat.\\
+\end{tabularx}
+\sub{Reproduce from the project root}
+{\small Use Node 24 and Chrome. Install from both lockfiles on a fresh checkout. Run the commands in PowerShell and retain the results with the tested revision.\par}
+{\small\ttfamily npm.cmd ci\\
+npm.cmd --prefix apps/web ci\\
+npm.cmd test\\
+npm.cmd run test:browser\\
+npm.cmd run lint\\
+npm.cmd run typecheck\par}
+{\small See \texttt{docs/END\_TO\_END\_TEST\_PLAN.md} for fixtures, case IDs and evidence.\par}
+\newpage
+\topic{08 / JUDGE QUESTIONS AND NEXT STEPS}{What would make this pilot-ready?}
+\sub{Questions to expect}
+\key{Why use this instead of a shared spreadsheet?}\\
+When two people act on the same row, booking the last bundle must also change the driver's capacity and the shelter's commitment. Blanket Run checks those records together and preserves the receipt that closes the delivery.
+
+\key{How do you know a blanket reached someone?}\\
+The receiving site confirms the quantity it accepts. Optional stage-specific codes add a second check at pickup and handover. A shelter receipt demonstrates transfer to that site. Individual distribution to beneficiaries is outside this application's scope.
+
+\key{What if a driver loses connectivity?}\\
+The app requires a connection to confirm changes. After reconnecting, check the assignment before repeating an action. Use the same retry key for the same uncertain submission. Escalate unresolved physical custody to a coordinator.
+
+\key{Can this support many cities?}\\
+The current design serves one relief network. Before expansion, measure workspace read volume and contention, bound large queries, test peak loads and establish isolation between organizations.
+\sub{Evidence needed before a field pilot}
+Deploy a disposable AWS stage. Verify Cognito roles, cross-shelter denials, DynamoDB race behavior, expiry timing, notification retries and audit pagination. Exercise provider outages and inspect CloudWatch alarms. Reconcile physical stock and rehearse recovery before any live migration.
+\sub{How we will measure value}
+Collect a baseline from the partner's current process, then compare equivalent shifts during the pilot. Report sample sizes, unresolved cases and demand mix alongside each measure.
+\begin{tabularx}{\linewidth}{@{}L{42mm}Y@{}}
+\key{Metric}&\key{How to measure it}\\ \hline
+Wasted pickup rate & Trips with missing promised stock divided by attempted pickups, using a driver reason log.\\
+Time to first receipt & Median elapsed time from an urgent request to first acceptance. List requests still waiting separately.\\
+Inventory discrepancy & Compare counted quantities with app balances by item and location at shift close. Investigate each difference.\\
+\end{tabularx}
+\vfill
+\boxtext{\key{Submission note}\quad Codex assisted with development, test writing and documentation. Record the actual deployment status and show AWS evidence only after staging succeeds. The local results do not establish field impact.}
+\end{document}
