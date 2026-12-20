@@ -68,7 +68,8 @@ export function computeLeaseExpiresAt(
   leaseMinutes = Number(process.env.LEASE_MINUTES ?? DEFAULT_LEASE_MINUTES),
   nowMs = Date.now(),
 ): string {
-  const minutes = Number.isFinite(leaseMinutes) && leaseMinutes > 0 ? leaseMinutes : DEFAULT_LEASE_MINUTES;
+  const minutes =
+    Number.isFinite(leaseMinutes) && leaseMinutes > 0 ? leaseMinutes : DEFAULT_LEASE_MINUTES;
   return new Date(nowMs + minutes * 60_000).toISOString();
 }
 
@@ -141,6 +142,20 @@ export function buildEventItem(params: {
     GSI1PK: 'EVENT_LOG',
     GSI1SK: `${params.now}#${params.entityId}`,
   };
+}
+
+export async function queryAll(
+  ddb: DynamoDBDocumentClient,
+  input: ConstructorParameters<typeof QueryCommand>[0],
+) {
+  const Items: NonNullable<import('@aws-sdk/lib-dynamodb').QueryCommandOutput['Items']> = [];
+  let cursor: Record<string, unknown> | undefined;
+  do {
+    const page = await ddb.send(new QueryCommand({ ...input, ExclusiveStartKey: cursor }));
+    Items.push(...(page.Items ?? []));
+    cursor = page.LastEvaluatedKey;
+  } while (cursor);
+  return { Items };
 }
 
 export async function getPoint(

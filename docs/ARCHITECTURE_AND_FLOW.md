@@ -1,3 +1,5 @@
+> **Current release** — See [Operations and API changes](OPERATIONS.md) and the [end-to-end test plan](END_TO_END_TEST_PLAN.md). The historical design below predates assignment-based pickup and receipt confirmation. Use the current guide for routes, permissions and deployment.
+
 # Blanket Run — Architecture & User Flow
 
 ## 1. System Architecture

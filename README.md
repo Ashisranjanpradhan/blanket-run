@@ -1,3 +1,5 @@
+> **Current release** — See [Operations and API changes](docs/OPERATIONS.md) and the [end-to-end test plan](docs/END_TO_END_TEST_PLAN.md). The historical design below predates assignment-based pickup and receipt confirmation. Use the current guide for routes, permissions and deployment.
+
 # Blanket Run
 
 Turn donated blankets and jackets into useful deliveries. Blanket Run shows what each collection point holds, what nearby shelters need, and which pickups volunteers have claimed. It keeps stock accurate when two volunteers claim the same bundle, and it warns a volunteer on a route when a shelter's need has changed.

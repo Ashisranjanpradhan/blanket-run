@@ -1,16 +1,10 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
-import { apiClient, type ClaimSummary } from '../api/client';
-
-interface LeaseAlarmBannerProps {
-  signedIn: boolean;
-  onNotify: (text: string, tone?: 'info' | 'warn' | 'danger') => void;
-}
-
-const ALERT_THRESHOLD_MS = 10 * 60 * 1000; // 10 minutes
-
+import { useEffect, useRef, useState } from 'react';
+import type { Actions } from '../screens/workflow';
 function playAlarmChime() {
   try {
-    const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+    const AudioCtx =
+      window.AudioContext ||
+      (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
     if (!AudioCtx) return;
     const ctx = new AudioCtx();
     const osc = ctx.createOscillator();
@@ -21,6 +15,7 @@ function playAlarmChime() {
     gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.4);
     osc.connect(gain);
     gain.connect(ctx.destination);
+    osc.onended = () => void ctx.close();
     osc.start();
     osc.stop(ctx.currentTime + 0.4);
   } catch {
@@ -28,98 +23,40 @@ function playAlarmChime() {
   }
 }
 
-export function LeaseAlarmBanner({ signedIn, onNotify }: LeaseAlarmBannerProps) {
-  const [expiringClaims, setExpiringClaims] = useState<Array<{ claim: ClaimSummary; remainingMin: number }>>([]);
-  const [muted, setMuted] = useState(false);
-  const alertedIdsRef = useRef<Set<string>>(new Set());
-
-  const checkLeases = useCallback(async () => {
-    if (!signedIn) {
-      setExpiringClaims([]);
-      return;
-    }
-    try {
-      const data = await apiClient.getMyRoute();
-      const now = Date.now();
-      const soon: Array<{ claim: ClaimSummary; remainingMin: number }> = [];
-      for (const claim of data.claims ?? []) {
-        if (!claim.leaseExpiresAt) continue;
-        const diff = Date.parse(claim.leaseExpiresAt) - now;
-        if (diff > 0 && diff <= ALERT_THRESHOLD_MS) {
-          const remainingMin = Math.max(1, Math.ceil(diff / 60_000));
-          soon.push({ claim, remainingMin });
-          if (!alertedIdsRef.current.has(claim.bundleId)) {
-            alertedIdsRef.current.add(claim.bundleId);
-            if (!muted) playAlarmChime();
-            onNotify(
-              `Lease expiring in ${remainingMin} min for bundle ${claim.bundleId}!`,
-              'warn',
-            );
-          }
-        }
-      }
-      setExpiringClaims(soon);
-    } catch {
-      // Ignore polling errors
-    }
-  }, [signedIn, muted, onNotify]);
-
+export function LeaseAlarmBanner({ w, now, act }: Actions) {
+  const [muted, set] = useState(false);
+  const played = useRef(new Set<string>());
+  const soon = w.runs.filter(
+    (a) =>
+      a.volunteerId === w.me.userId &&
+      a.status === 'RESERVED' &&
+      a.leaseExpiresAt &&
+      Date.parse(a.leaseExpiresAt) > now &&
+      Date.parse(a.leaseExpiresAt) - now <= 600000,
+  );
   useEffect(() => {
-    void checkLeases();
-    const timer = window.setInterval(() => {
-      void checkLeases();
-    }, 30_000);
-    return () => window.clearInterval(timer);
-  }, [checkLeases]);
-
-  const handleExtend = async (bundleId: string) => {
-    try {
-      await apiClient.extendLease(bundleId);
-      alertedIdsRef.current.delete(bundleId);
-      onNotify(`Extended lease for bundle ${bundleId}.`, 'info');
-      void checkLeases();
-    } catch (err) {
-      onNotify(err instanceof Error ? err.message : 'Failed to extend lease', 'danger');
+    for (const a of soon) {
+      const id = a.id + a.leaseExpiresAt;
+      if (!played.current.has(id)) {
+        if (!muted) playAlarmChime();
+        played.current.add(id);
+      }
     }
-  };
-
-  if (expiringClaims.length === 0) return null;
-
+  }, [soon, muted]);
+  if (!soon.length) return null;
   return (
-    <div
-      role="alert"
-      className="banner banner-warn"
-      style={{
-        marginBottom: '1rem',
-        display: 'flex',
-        justifyContent: 'space-between',
-        alignItems: 'center',
-        flexWrap: 'wrap',
-        gap: '0.75rem',
-        border: '2px solid #d97706',
-      }}
-    >
-      <div>
-        <strong>⏰ Lease Expiry Alarm:</strong>{' '}
-        {expiringClaims
-          .map((e) => `Bundle ${e.claim.bundleId} (${e.remainingMin}m left)`)
-          .join(' · ')}
-      </div>
-      <div className="btn-group">
-        {expiringClaims.map((e) => (
-          <button
-            key={e.claim.bundleId}
-            type="button"
-            className="btn btn-primary"
-            onClick={() => void handleExtend(e.claim.bundleId)}
-          >
-            Extend {e.claim.bundleId}
+    <div className="banner banner-warn" role="alert">
+      {soon.map((a) => (
+        <div className="btn-group" key={a.id}>
+          Pickup due in {Math.ceil((Date.parse(a.leaseExpiresAt!) - now) / 60000)} minutes · {a.bundleId}
+          <button className="btn" onClick={() => void act('extend', { id: a.id, version: a.version })}>
+            Request more time
           </button>
-        ))}
-        <button type="button" className="btn" onClick={() => setMuted((m) => !m)}>
-          {muted ? '🔇 Unmute Alarm' : '🔔 Mute Alarm'}
-        </button>
-      </div>
+        </div>
+      ))}
+      <button className="btn" onClick={() => set(!muted)}>
+        {muted ? 'Enable' : 'Mute'} chime
+      </button>
     </div>
   );
 }

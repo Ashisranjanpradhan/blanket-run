@@ -1,5 +1,5 @@
 import type { APIGatewayProxyEventV2, APIGatewayProxyResultV2 } from 'aws-lambda';
-import { QueryCommand } from '@aws-sdk/lib-dynamodb';
+import { queryAll } from '../lib/dynamo';
 import { getDocClient, getPoint, getTableName } from '../lib/dynamo';
 import { HttpError } from '../lib/errors';
 import { getOptionalAuth, handleError, json } from '../lib/http';
@@ -28,16 +28,14 @@ export const handler = async (event: APIGatewayProxyEventV2): Promise<APIGateway
 
     const [point, bundlesRes] = await Promise.all([
       getPoint(ddb, table, pointId),
-      ddb.send(
-        new QueryCommand({
-          TableName: table,
-          KeyConditionExpression: 'PK = :pk AND begins_with(SK, :skPrefix)',
-          ExpressionAttributeValues: {
-            ':pk': `POINT#${pointId}`,
-            ':skPrefix': 'BUNDLE#',
-          },
-        }),
-      ),
+      queryAll(ddb, {
+        TableName: table,
+        KeyConditionExpression: 'PK = :pk AND begins_with(SK, :skPrefix)',
+        ExpressionAttributeValues: {
+          ':pk': `POINT#${pointId}`,
+          ':skPrefix': 'BUNDLE#',
+        },
+      }),
     ]);
 
     if (!point) {
@@ -72,6 +70,8 @@ export const handler = async (event: APIGatewayProxyEventV2): Promise<APIGateway
       point: {
         pointId: point.pointId,
         name: point.name,
+        lat: point.lat,
+        lng: point.lng,
         address: point.address,
         hours: point.hours,
         leaseMinutes: point.leaseMinutes,

@@ -1,3 +1,5 @@
+> **Current release** — See [Operations and API changes](OPERATIONS.md) and the [end-to-end test plan](END_TO_END_TEST_PLAN.md). The historical design below predates assignment-based pickup and receipt confirmation. Use the current guide for routes, permissions and deployment.
+
 # Blanket Run Demo Script (< 3 Minutes)
 
 1. **0:00 – 0:20 | Problem & Live URL**

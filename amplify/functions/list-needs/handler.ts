@@ -1,5 +1,5 @@
 import type { APIGatewayProxyEventV2, APIGatewayProxyResultV2 } from 'aws-lambda';
-import { QueryCommand } from '@aws-sdk/lib-dynamodb';
+import { queryAll } from '../lib/dynamo';
 import { getDocClient, getTableName } from '../lib/dynamo';
 import { getOptionalAuth, handleError, json } from '../lib/http';
 import type { Shelter, ShelterNeed } from '../lib/types';
@@ -13,22 +13,18 @@ export const handler = async (event: APIGatewayProxyEventV2): Promise<APIGateway
     const shelterIdFilter = event.queryStringParameters?.shelterId;
 
     const [needsRes, sheltersRes] = await Promise.all([
-      ddb.send(
-        new QueryCommand({
-          TableName: table,
-          IndexName: 'GSI1',
-          KeyConditionExpression: 'GSI1PK = :pk',
-          ExpressionAttributeValues: { ':pk': 'SHELTER_OPEN' },
-        }),
-      ),
-      ddb.send(
-        new QueryCommand({
-          TableName: table,
-          IndexName: 'GSI1',
-          KeyConditionExpression: 'GSI1PK = :pk',
-          ExpressionAttributeValues: { ':pk': 'SHELTER_LIST' },
-        }),
-      ),
+      queryAll(ddb, {
+        TableName: table,
+        IndexName: 'GSI1',
+        KeyConditionExpression: 'GSI1PK = :pk',
+        ExpressionAttributeValues: { ':pk': 'SHELTER_OPEN' },
+      }),
+      queryAll(ddb, {
+        TableName: table,
+        IndexName: 'GSI1',
+        KeyConditionExpression: 'GSI1PK = :pk',
+        ExpressionAttributeValues: { ':pk': 'SHELTER_LIST' },
+      }),
     ]);
 
     const shelters = ((sheltersRes.Items ?? []) as Shelter[]).map((s) => ({
@@ -50,6 +46,7 @@ export const handler = async (event: APIGatewayProxyEventV2): Promise<APIGateway
       category: n.category,
       size: n.size,
       openQty: n.openQty,
+      reservedQty: (n as ShelterNeed & { reservedQty?: number }).reservedQty ?? 0,
       urgency: n.urgency,
       version: n.version,
       updatedAt: n.updatedAt,

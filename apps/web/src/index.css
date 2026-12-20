@@ -470,3 +470,37 @@ dialog.app-dialog h1 {
     min-block-size: 44px;
   }
 }
+
+/* Operational workspace */
+.workspace { min-inline-size:0; border:0; margin:0; padding:0 0 5rem; overflow-wrap:anywhere }
+.workspace pre { white-space:pre-wrap }
+.sync { display:flex; align-items:center; justify-content:space-between; color:var(--text-muted); font-size:.85rem; margin-bottom:.5rem }
+.header-inner .primary-nav { width:100%; gap:.15rem; flex-wrap:nowrap; overflow:auto; padding:.2rem }
+.primary-nav button { white-space:nowrap; padding:.4rem .68rem }
+.feedback { position:fixed; top:1rem; left:50%; transform:translateX(-50%); width:min(92vw,580px); background:#143931; color:white; border:none; border-radius:12px; box-shadow:0 6px 32px #1223; z-index:60; padding:1rem; font:inherit; cursor:pointer }
+.fields { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,185px),1fr)); align-items:end; gap:.85rem; margin:1rem 0 }
+.fields label { font-size:.86rem; font-weight:600; color:var(--text-muted) }
+.fields :is(input,select) { min-width:0; width:100%; font:inherit; color:var(--text) }
+.metrics { display:grid; grid-template-columns:repeat(auto-fit,minmax(135px,1fr)); gap:.75rem; margin:0 0 1.3rem }
+.metrics div { display:grid; align-content:start; gap:.4rem; padding:1rem; background:#e1f0ea; color:#1e5347; border:1px solid #c8e0d6; border-radius:12px; font-size:.85rem; font-weight:600 }
+.metrics strong { font-size:1.8rem; line-height:1.1; letter-spacing:-.04em }
+.grid-2 { grid-template-columns:repeat(auto-fit,minmax(min(100%,320px),1fr)); align-items:start }
+.card { min-width:0 }
+details { margin:.7rem 0 }
+summary { cursor:pointer; font-weight:600; color:var(--accent); padding:.45rem 0 }
+.line { padding:.9rem 0; border-bottom:1px solid var(--border) }
+.line progress { display:block; width:100%; accent-color:var(--accent) }
+.critical { color:var(--danger) }
+.journey { display:grid; border-left:2px solid #94bcad; padding-left:.9rem; margin:1rem 0 }
+.journey span { color:var(--text-muted); font-size:.88rem }
+.journey span+b { margin-top:.8rem }
+.workspace .btn-group { margin-block:.65rem }
+.workspace .btn { white-space:normal; max-width:100%; text-decoration:none; overflow-wrap:anywhere }
+.opportunity h2 { margin:.6rem 0 .25rem }
+@media (max-width:600px) {
+  .header-inner { gap:.15rem; padding:.4rem .75rem }
+  .header-inner .badge { max-width:40vw; overflow:hidden; white-space:nowrap }
+  .main-container { padding:.5rem .8rem 4rem }
+  .workspace input, .workspace select { font-size:1rem }
+  .workspace .btn { min-height:44px }
+}

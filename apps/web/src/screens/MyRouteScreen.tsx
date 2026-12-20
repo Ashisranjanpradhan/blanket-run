@@ -1,400 +1,485 @@
-import { useCallback, useEffect, useState } from 'react';
+import { Trip } from './Trip';
+import { visits } from './planning';
+import { apiClient } from '../api/client';
+import { useState } from 'react';
+import { Title, Directions, Form, Field } from './common';
 import {
-  apiClient,
-  type ClaimSummary,
-  type RouteStopView,
-  type RouteView,
-  type ShelterNeedItem,
-} from '../api/client';
-import { NeedConflictDialog, StatusBadge } from '../components/NeedConflictDialog';
-import { getAssignedDeliveries } from '../data/volunteers';
+  active,
+  blocked,
+  compatible,
+  remaining,
+  distance,
+  pretty,
+  stamp,
+  URGENCY_RANK,
+  type Actions,
+  type Assignment,
+  type Stock,
+  type Need,
+  type Person,
+} from './workflow';
+import { UrgencyBadge } from '../components/NeedConflictDialog';
 
-interface MyRouteScreenProps {
-  signedIn: boolean;
-  needs: ShelterNeedItem[];
-  onRequireSignIn: () => void;
-  onNotify: (text: string, tone?: 'info' | 'warn' | 'danger') => void;
-  onDataChanged: () => void;
-}
-
-interface PendingConflict {
-  routeId: string;
-  stop: RouteStopView;
-  warning: string;
-  currentOpenQty?: number;
-}
-
-export function MyRouteScreen({
-  signedIn,
-  needs,
-  onRequireSignIn,
-  onNotify,
-  onDataChanged,
-}: MyRouteScreenProps) {
-  const [route, setRoute] = useState<RouteView | null>(null);
-  const [claims, setClaims] = useState<ClaimSummary[]>([]);
-  const [selectedShelterByBundle, setSelectedShelterByBundle] = useState<Record<string, string>>({});
-  const [loading, setLoading] = useState(false);
-  const [busyKey, setBusyKey] = useState<string | null>(null);
-  const [conflict, setConflict] = useState<PendingConflict | null>(null);
-
-  const loadRoute = useCallback(async () => {
-    if (!signedIn) return;
-    setLoading(true);
-    try {
-      const res = await apiClient.getMyRoute();
-      setRoute(res.route);
-      setClaims(res.claims);
-    } catch (err) {
-      onNotify(err instanceof Error ? err.message : 'Failed to load your route', 'danger');
-    } finally {
-      setLoading(false);
-    }
-  }, [signedIn, onNotify]);
-
-  useEffect(() => {
-    void loadRoute();
-  }, [loadRoute]);
-
-  if (!signedIn) {
-    return (
-      <section aria-labelledby="main-heading">
-        <h1 id="main-heading" tabIndex={-1}>
-          My Route &amp; Claims
-        </h1>
-        <div className="card">
-          <p>Sign in with your volunteer email to claim bundles, extend leases, and manage routes.</p>
-          <button type="button" className="btn btn-primary" onClick={onRequireSignIn}>
-            Sign in
-          </button>
-        </div>
-      </section>
+export function Opportunities({ w, act, go, now, ops, filter }: Actions & { filter?: string }) {
+  const [search, set] = useState('');
+  const options = w.requests
+    .flatMap((n) =>
+      w.stock
+        .filter(
+          (b) =>
+            b.status === 'AVAILABLE' &&
+            compatible(b, n, now) &&
+            (!filter ||
+              [b.bundleId, n.shelterId, [n.shelterId, n.category, n.size].join('~')].includes(filter)),
+        )
+        .map((b) => ({
+          b,
+          n,
+          p: w.points.find((p) => p.pointId === b.pointId)!,
+          s: w.shelters.find((s) => s.shelterId === n.shelterId)!,
+        })),
+    )
+    .filter(
+      (x) =>
+        x.p &&
+        x.s &&
+        [x.p.name, x.s.name, x.b.category, x.b.size, x.b.bundleId]
+          .join(' ')
+          .toLowerCase()
+          .includes(search.toLowerCase()),
     );
+  function approach(v: Person, p: { lat: number; lng: number }) {
+    return v.location && now - Date.parse(v.location.at) < 3600000 ? distance(v.location, p) : undefined;
   }
-
-  const handleRelease = async (claim: ClaimSummary) => {
-    setBusyKey(claim.bundleId);
-    try {
-      await apiClient.releaseClaim(claim.bundleId, claim.pointId);
-      onNotify(`Released bundle ${claim.bundleId}.`, 'info');
-      await loadRoute();
-      onDataChanged();
-    } catch (err) {
-      onNotify(err instanceof Error ? err.message : 'Release failed', 'danger');
-    } finally {
-      setBusyKey(null);
-    }
-  };
-
-  const handleExtend = async (claim: ClaimSummary) => {
-    setBusyKey(claim.bundleId);
-    try {
-      const res = await apiClient.extendLease(claim.bundleId, claim.pointId);
-      onNotify(`Extended lease until ${new Date(res.leaseExpiresAt).toLocaleTimeString()}.`, 'info');
-      await loadRoute();
-    } catch (err) {
-      onNotify(err instanceof Error ? err.message : 'Extend failed', 'danger');
-    } finally {
-      setBusyKey(null);
-    }
-  };
-
-  const handleCreateRoute = async () => {
-    const stops = claims
-      .map((claim) => {
-        const matchingNeeds = needs.filter(
-          (n) => n.category === claim.category && n.size === claim.size,
-        );
-        const chosenShelterId =
-          selectedShelterByBundle[claim.bundleId] ?? matchingNeeds[0]?.shelterId;
-        if (!chosenShelterId) return null;
-        return {
-          bundleId: claim.bundleId,
-          pointId: claim.pointId,
-          shelterId: chosenShelterId,
-          category: claim.category,
-          size: claim.size,
-        };
-      })
-      .filter((s): s is NonNullable<typeof s> => s !== null);
-
-    if (stops.length === 0) {
-      onNotify('Select a matching shelter need for at least one claimed bundle first.', 'warn');
-      return;
-    }
-
-    setBusyKey('create-route');
-    try {
-      const res = await apiClient.createRoute(stops);
-      setRoute(res.route);
-      onNotify(`Route ${res.route.routeId} created with ${res.route.stops.length} stop(s).`, 'info');
-      await loadRoute();
-    } catch (err) {
-      onNotify(err instanceof Error ? err.message : 'Failed to create route', 'danger');
-    } finally {
-      setBusyKey(null);
-    }
-  };
-
-  const handleDeliver = async (
-    stop: RouteStopView,
-    action: 'deliver' | 'deliver_anyway' | 'reroute' = 'deliver',
-  ) => {
-    if (!route) return;
-    setBusyKey(stop.stopId);
-    try {
-      const res = await apiClient.deliverStop(route.routeId, stop.stopId, action);
-      if (res.status === 'NEED_CHANGED') {
-        setConflict({
-          routeId: route.routeId,
-          stop,
-          warning: res.warning ?? 'The shelter need changed since you built this route.',
-          currentOpenQty: res.currentOpenQty,
-        });
-        return;
-      }
-
-      if (res.status === 'DELIVERED') {
-        onNotify(`Delivered ${stop.qty} × ${stop.category} to ${stop.shelterName}.`, 'info');
-      } else {
-        onNotify(res.warning ?? `Stop updated: ${res.status}`, 'warn');
-      }
-      await loadRoute();
-      onDataChanged();
-    } catch (err) {
-      onNotify(err instanceof Error ? err.message : 'Delivery failed', 'danger');
-    } finally {
-      setBusyKey(null);
-    }
-  };
-
+  options.sort(
+    (a, b) =>
+      Number(URGENCY_RANK[a.n.urgency]) - Number(URGENCY_RANK[b.n.urgency]) ||
+      (a.n.deadline ?? 'z').localeCompare(b.n.deadline ?? 'z') ||
+      (approach(w.me, a.p) ?? 0) + distance(a.p, a.s) - (approach(w.me, b.p) ?? 0) - distance(b.p, b.s),
+  );
+  function choice(b: Stock, n: Need) {
+    return {
+      bundleId: b.bundleId,
+      pointId: b.pointId,
+      bundleVersion: b.version,
+      shelterId: n.shelterId,
+      needVersion: n.version,
+    };
+  }
   return (
-    <section aria-labelledby="main-heading">
-      <div className="page-header">
-        <div>
-          <h1 id="main-heading" tabIndex={-1}>
-            My Route &amp; Active Claims
-          </h1>
-          <p className="subtitle">
-            {claims.length} active claim(s) ·{' '}
-            {route ? `Route ${route.routeId} (${route.status})` : 'No active route yet'}
-          </p>
-        </div>
-        <button type="button" className="btn" onClick={() => void loadRoute()} disabled={loading}>
-          {loading ? 'Refreshing…' : 'Refresh route'}
-        </button>
-      </div>
-
-      {(() => {
-        const assignments = getAssignedDeliveries();
-        const deliveredStops = route?.stops.filter((s) => s.status === 'DELIVERED').length ?? 0;
-        const pendingStops = route?.stops.filter((s) => s.status === 'PENDING').length ?? 0;
-        const maxVal = Math.max(1, claims.length, pendingStops, deliveredStops);
-        return (
-          <>
-            <div className="card" style={{ marginBottom: '1rem' }}>
-              <h2 style={{ margin: '0 0 0.6rem' }}>Volunteer Activity Summary</h2>
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
-                {[
-                  { label: 'Active Claims', count: claims.length, color: '#0284c7' },
-                  { label: 'Pending Stops', count: pendingStops, color: '#d97706' },
-                  { label: 'Delivered Stops', count: deliveredStops, color: '#16a34a' },
-                ].map((bar) => (
-                  <div key={bar.label}>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.85rem' }}>
-                      <span>{bar.label}</span>
-                      <strong>{bar.count}</strong>
-                    </div>
-                    <div style={{ width: '100%', height: '9px', background: '#e2e8f0', borderRadius: '999px', overflow: 'hidden' }}>
-                      <div
-                        style={{
-                          width: `${bar.count === 0 ? 0 : Math.max(6, Math.round((bar.count / maxVal) * 100))}%`,
-                          height: '100%',
-                          background: bar.color,
-                          borderRadius: '999px',
-                        }}
-                      />
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </div>
-
-            {assignments.length > 0 && (
-              <div className="card" style={{ marginBottom: '1rem', borderLeft: '4px solid #0284c7' }}>
-                <h2 style={{ margin: '0 0 0.5rem' }}>Assigned Delivery Instructions</h2>
-                <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
-                  {assignments.map((a) => (
-                    <div key={a.bundleId} style={{ padding: '0.5rem', background: '#f8fafc', borderRadius: '6px' }}>
-                      <div>
-                        <strong>{a.pointName}</strong> · Assigned to <strong>{a.volunteerName}</strong> ({a.bundleId})
-                      </div>
-                      <div className="subtitle" style={{ marginTop: '0.2rem' }}>{a.instructions}</div>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            )}
-          </>
-        );
-      })()}
-
-      <div className="grid-2">
-        <div>
-          <h2>Active Claimed Bundles</h2>
-          {claims.length === 0 ? (
-            <div className="card">
-              <p className="subtitle">
-                You have no claimed bundles. Open a collection point to claim a bundle.
-              </p>
-            </div>
-          ) : (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
-              {claims.map((claim) => {
-                const matchingNeeds = needs.filter(
-                  (n) => n.category === claim.category && n.size === claim.size,
-                );
-                const selectedShelter =
-                  selectedShelterByBundle[claim.bundleId] ?? matchingNeeds[0]?.shelterId ?? '';
-
-                return (
-                  <article key={claim.bundleId} className="card">
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                      <strong>
-                        {claim.qty} × {claim.category} ({claim.size})
-                      </strong>
-                      <StatusBadge status="CLAIMED" />
-                    </div>
-                    <div className="meta-row">
-                      <span>Point: {claim.pointId}</span>
-                      <span>Lease until {new Date(claim.leaseExpiresAt).toLocaleTimeString()}</span>
-                    </div>
-
-                    <div className="field" style={{ marginTop: '0.5rem' }}>
-                      <label htmlFor={`shelter-${claim.bundleId}`}>Target shelter need</label>
-                      <select
-                        id={`shelter-${claim.bundleId}`}
-                        value={selectedShelter}
-                        onChange={(e) =>
-                          setSelectedShelterByBundle((prev) => ({
-                            ...prev,
-                            [claim.bundleId]: e.target.value,
-                          }))
-                        }
-                      >
-                        {matchingNeeds.length === 0 ? (
-                          <option value="">No matching open need</option>
-                        ) : (
-                          matchingNeeds.map((need) => (
-                            <option key={need.shelterId} value={need.shelterId}>
-                              {need.shelterName} (needs {need.openQty}, {need.urgency})
-                            </option>
-                          ))
-                        )}
-                      </select>
-                    </div>
-
-                    <div className="btn-group" style={{ marginTop: '0.75rem' }}>
-                      <button
-                        type="button"
-                        className="btn"
-                        disabled={busyKey === claim.bundleId}
-                        onClick={() => void handleExtend(claim)}
-                      >
-                        Extend lease
-                      </button>
-                      <button
-                        type="button"
-                        className="btn"
-                        disabled={busyKey === claim.bundleId}
-                        onClick={() => void handleRelease(claim)}
-                      >
-                        Release
-                      </button>
-                    </div>
-                  </article>
-                );
-              })}
-
-              <button
-                type="button"
-                className="btn btn-primary"
-                disabled={busyKey === 'create-route'}
-                onClick={() => void handleCreateRoute()}
-              >
-                {busyKey === 'create-route' ? 'Building route…' : 'Start route from claimed bundles'}
-              </button>
-            </div>
-          )}
-        </div>
-
-        <div>
-          <h2>Route Stops</h2>
-          {!route ? (
-            <div className="card">
-              <p className="subtitle">
-                Claim bundles on the left and click &ldquo;Start route&rdquo; to snapshot shelter need versions.
-              </p>
-            </div>
-          ) : (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
-              {route.stops.map((stop, idx) => (
-                <article key={stop.stopId} className="card">
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                    <strong>
-                      Stop {idx + 1}: {stop.shelterName}
-                    </strong>
-                    <StatusBadge status={stop.status} />
-                  </div>
-                  <div className="meta-row">
-                    <span>
-                      {stop.qty} × {stop.category} ({stop.size})
-                    </span>
-                    <span>Snapshot need v{stop.expectedNeedVersion}</span>
-                  </div>
-
-                  {(stop.liveWarning || stop.warning) && (
-                    <div role="alert" className="banner banner-warn" style={{ marginTop: '0.6rem', marginBottom: '0.6rem' }}>
-                      {stop.liveWarning ?? stop.warning}
-                    </div>
-                  )}
-
-                  {stop.status === 'PENDING' && (
-                    <div className="btn-group" style={{ marginTop: '0.6rem' }}>
-                      <button
-                        type="button"
-                        className="btn btn-primary"
-                        disabled={busyKey === stop.stopId}
-                        onClick={() => void handleDeliver(stop, 'deliver')}
-                      >
-                        {busyKey === stop.stopId ? 'Checking…' : 'Mark delivered'}
-                      </button>
-                    </div>
-                  )}
-                </article>
-              ))}
-            </div>
-          )}
-        </div>
-      </div>
-
-      <NeedConflictDialog
-        open={Boolean(conflict)}
-        warning={conflict?.warning ?? ''}
-        currentOpenQty={conflict?.currentOpenQty}
-        bundleQty={conflict?.stop.qty ?? 0}
-        onDeliverAnyway={() => {
-          const target = conflict;
-          setConflict(null);
-          if (target) void handleDeliver(target.stop, 'deliver_anyway');
-        }}
-        onReroute={() => {
-          const target = conflict;
-          setConflict(null);
-          if (target) void handleDeliver(target.stop, 'reroute');
-        }}
-        onClose={() => setConflict(null)}
+    <>
+      <Title
+        title={ops ? 'Dispatch deliveries' : 'Find a delivery'}
+        sub="Matched by item, size, condition and remaining demand. Check opening hours before accepting."
       />
-    </section>
+      <div className="filters-bar">
+        <input
+          className="btn"
+          type="search"
+          aria-label="Search matches"
+          placeholder="Search items or locations"
+          value={search}
+          onChange={(e) => set(e.target.value)}
+        />
+        {filter && (
+          <button className="btn" onClick={() => go('find')}>
+            Clear location or bundle filter
+          </button>
+        )}
+      </div>
+      {!options.length && (
+        <p className="card">
+          No compatible open requests for this selection. Try another bundle or check again later.
+        </p>
+      )}
+      <div className="grid-2">
+        {options.map(({ b, n, p, s }) => {
+          const eligible = w.people
+            .filter(
+              (v) =>
+                v.role === 'volunteer' && v.available && !v.suspended && v.capacity - v.load >= b.qty,
+            )
+            .sort(
+              (x, y) => (approach(x, p) ?? Infinity) - (approach(y, p) ?? Infinity) || x.load - y.load,
+            );
+          const fits = w.me.available && w.me.capacity - w.me.load >= b.qty;
+          return (
+            <article className="card opportunity" key={b.bundleId + n.shelterId}>
+              <div className="meta-row">
+                <UrgencyBadge urgency={n.urgency} />
+                {n.deadline && <span>Due {stamp(n.deadline)}</span>}
+                <span>{remaining(n)} needed</span>
+              </div>
+              <h2>
+                {b.qty} × {pretty(b.category)} · {b.size}
+              </h2>
+              <small>
+                {b.condition} · {b.bundleId}
+              </small>
+              <div className="journey">
+                <b>{p.name}</b>
+                <span>
+                  {p.address} · {p.hours}
+                </span>
+                <b>{s.name}</b>
+                <span>
+                  {s.address} · {s.hours}
+                </span>
+              </div>
+              <p className="subtitle">
+                {distance(p, s).toFixed(1)} km straight line · {p.leaseMinutes} min to collect
+              </p>
+              <div className="btn-group">
+                <button
+                  className="btn btn-primary"
+                  disabled={!fits}
+                  onClick={() => void act('reserve', choice(b, n), 'route')}
+                >
+                  {fits
+                    ? ops
+                      ? 'Handle personally'
+                      : 'Accept delivery'
+                    : 'Unavailable or over capacity'}
+                </button>
+                <Directions site={p} />
+              </div>
+              {ops && (
+                <details>
+                  <summary>Offer to a volunteer</summary>
+                  {eligible.length ? (
+                    <Form
+                      submit="Send 10-minute offer"
+                      save={(f) =>
+                        act('offer', { ...choice(b, n), volunteerId: f.volunteerId }, 'route')
+                      }
+                    >
+                      <Field
+                        name="volunteerId"
+                        label="Eligible volunteers"
+                        options={eligible.map((v) => [
+                          v.userId,
+                          [
+                            v.name,
+                            v.vehicle,
+                            v.area,
+                            approach(v, p)?.toFixed(1) && approach(v, p)?.toFixed(1) + ' km',
+                          ]
+                            .filter(Boolean)
+                            .join(' · '),
+                        ])}
+                      />
+                    </Form>
+                  ) : (
+                    <p>No available volunteers with capacity.</p>
+                  )}
+                </details>
+              )}
+            </article>
+          );
+        })}
+      </div>
+    </>
+  );
+}
+
+export function MyRouteScreen(props: Actions & { history?: boolean; filter?: string }) {
+  const { w, ops, history, go, filter } = props;
+  const list = w.runs
+    .filter(
+      (a) =>
+        (!filter || a.id === filter) &&
+        (history ? !active(a) && a.status !== 'OFFERED' : active(a) || a.status === 'OFFERED'),
+    )
+    .sort((a, b) =>
+      history
+        ? b.updatedAt.localeCompare(a.updatedAt)
+        : Number(!a.issue) - Number(!b.issue) ||
+          (a.leaseExpiresAt ?? 'z').localeCompare(b.leaseExpiresAt ?? 'z'),
+    );
+  return (
+    <>
+      <Title
+        title={
+          history
+            ? 'Delivery history'
+            : ops
+              ? 'Active deliveries'
+              : w.me.role === 'shelter'
+                ? 'Incoming deliveries'
+                : 'My deliveries'
+        }
+        sub={
+          history
+            ? 'Completed, cancelled and expired work.'
+            : 'Confirm each handover. Only uncollected reservations expire.'
+        }
+      />
+      {!history && (
+        <Trip
+          key={
+            filter +
+            ':' +
+            list.map((a) => a.id + a.version).join() +
+            w.requests.map((n) => n.version).join() +
+            w.me.version
+          }
+          stops={visits({ ...w, runs: list }, props.now)}
+          origin={
+            w.me.location && props.now - Date.parse(w.me.location.at) < 3600000
+              ? w.me.location
+              : undefined
+          }
+          now={props.now}
+        />
+      )}
+      {filter && (
+        <button className="btn" onClick={() => go('route')}>
+          All deliveries
+        </button>
+      )}
+      {!list.length && (
+        <div className="card">
+          No deliveries to show.{' '}
+          {w.me.role !== 'shelter' && (
+            <button className="btn btn-primary" onClick={() => go('find')}>
+              Find deliveries
+            </button>
+          )}
+        </div>
+      )}
+      <div className="grid-2">
+        {list.map((a) => (
+          <Delivery {...props} a={a} key={a.id + a.version} />
+        ))}
+      </div>
+    </>
+  );
+}
+
+function Delivery({ w, act, ops, now, a }: Actions & { a: Assignment }) {
+  const [code, setCode] = useState('');
+  const [issued, show] = useState('');
+  async function issue() {
+    try {
+      const r = await apiClient.action('code', { id: a.id, version: a.version }, crypto.randomUUID());
+      show(String(r.code) + ' · expires ' + stamp(new Date(Number(r.expiresAt) * 1000).toISOString()));
+    } catch (e) {
+      show(e instanceof Error ? e.message : 'Please retry');
+    }
+  }
+  const owner = w.me.userId === a.volunteerId;
+  const p = w.points.find((p) => p.pointId === a.pointId),
+    s = w.shelters.find((s) => s.shelterId === a.shelterId);
+  const need = w.requests.find(
+    (n) => n.category === a.category && n.size === a.size && n.shelterId === a.shelterId,
+  );
+  const send = (action: string, data: Record<string, unknown> = {}) =>
+    act(action, { id: a.id, version: a.version, ...data });
+  const pre = a.status === 'RESERVED',
+    driving = a.status === 'IN_TRANSIT',
+    offer = a.status === 'OFFERED',
+    waiting = a.status === 'AWAITING_RECEIPT',
+    returning = a.status === 'RETURN_PENDING';
+  const ms = a.leaseExpiresAt ? Date.parse(a.leaseExpiresAt) - now : Infinity;
+  const alternatives = w.requests.filter((n) => n.shelterId !== a.shelterId && compatible(a, n, now));
+  const changed = blocked(need, now);
+  const target = pre || returning || offer ? p : s;
+  return (
+    <article className="card">
+      <div className="meta-row">
+        <span className="badge badge-neutral">{pretty(a.status)}</span>
+        <small>{w.people.find((v) => v.userId === a.volunteerId)?.name}</small>
+      </div>
+      <h2>
+        {a.qty} × {pretty(a.category)} · {a.size}
+      </h2>
+      <small>{a.bundleId}</small>
+      {owner && active(a) && (
+        <a className="btn" href={'#route/' + a.id}>
+          Open delivery
+        </a>
+      )}
+      <p>
+        <strong>
+          {p?.name} → {s?.name}
+        </strong>
+      </p>
+      {a.receivedQty !== undefined && (
+        <p>
+          {a.receivedQty} accepted {returning && '· return remaining quantity above'}
+        </p>
+      )}
+      {a.issue && <p className="banner banner-danger">{a.issue}</p>}
+      {(active(a) || offer) && (
+        <>
+          {target && (
+            <p>
+              {target.address} · {target.hours}
+            </p>
+          )}
+          {w.verification &&
+            (pre || driving) &&
+            (owner ? (
+              <label className="field">
+                Enter the six-digit code from {pre ? 'the collection point' : 'the receiving shelter'}
+                <input
+                  inputMode="numeric"
+                  maxLength={6}
+                  value={code}
+                  onChange={(e) => setCode(e.target.value)}
+                />
+              </label>
+            ) : (
+              (ops || (driving && w.me.role === 'shelter')) && (
+                <p>
+                  <button className="btn" onClick={() => void issue()}>
+                    Issue confirmation code
+                  </button>{' '}
+                  <strong>{issued}</strong>
+                </p>
+              )
+            ))}
+          {owner && target && <Directions site={target} />}
+          {s?.contact && <p>Receiving contact · {s.contact}</p>}
+          {need && (
+            <p>
+              {need.openQty} outstanding · {need.reservedQty ?? 0} committed{' '}
+              {need.deadline && ' · due ' + stamp(need.deadline)}
+              <br />
+              {need.instructions}
+            </p>
+          )}
+          {a.leaseExpiresAt && (
+            <p className={ms <= 600000 ? 'banner banner-warn' : 'subtitle'}>
+              {ms > 0
+                ? `${offer ? 'Accept' : 'Pick up'} by ${stamp(a.leaseExpiresAt)} · ${Math.ceil(ms / 60000)} min left`
+                : 'Expired · waiting for release'}
+            </p>
+          )}
+          {(pre || driving) && changed && (
+            <p role="alert" className="banner banner-warn">
+              Demand changed. Redirect this delivery or{' '}
+              {pre ? 'cancel the reservation.' : 'return the supplies.'}
+            </p>
+          )}
+          <div className="btn-group">
+            {owner && offer && (
+              <>
+                <button
+                  className="btn btn-primary"
+                  disabled={ms <= 0}
+                  onClick={() => void send('accept')}
+                >
+                  Accept offer
+                </button>
+                <button className="btn" onClick={() => void send('decline')}>
+                  Decline
+                </button>
+              </>
+            )}
+            {owner && pre && ms > 0 && (
+              <>
+                <button
+                  className="btn btn-primary"
+                  disabled={changed}
+                  onClick={() => void send('pickup', { needVersion: need?.version, code })}
+                >
+                  Confirm pickup
+                </button>
+                <button className="btn" onClick={() => void send('extend')}>
+                  Request more time
+                </button>
+              </>
+            )}
+            {owner && driving && (
+              <button
+                className="btn btn-primary"
+                disabled={changed}
+                onClick={() => void send('handover', { needVersion: need?.version, code })}
+              >
+                Confirm handover
+              </button>
+            )}
+            {owner && pre && (
+              <button
+                className="btn"
+                onClick={() => {
+                  if (confirm('Release this uncollected bundle?')) void send('cancel');
+                }}
+              >
+                Cancel reservation
+              </button>
+            )}
+          </div>
+          {ops && !owner && (pre || offer) && (
+            <Reason label="Cancel reservation" save={(reason) => send('cancel', { reason })} />
+          )}
+          {(owner || ops) && (pre || driving) && (
+            <details open={changed}>
+              <summary>Redirect delivery</summary>
+              {alternatives.map((n) => (
+                <button
+                  key={n.shelterId}
+                  className="btn"
+                  onClick={() =>
+                    void send('reroute', { shelterId: n.shelterId, needVersion: n.version })
+                  }
+                >
+                  {n.shelterName} · {remaining(n)} needed
+                </button>
+              ))}
+              {!alternatives.length && <p>No matching destinations currently available.</p>}
+            </details>
+          )}
+          {driving && (owner || ops) && (
+            <Reason label="Arrange return" save={(reason) => send('return', { reason })} />
+          )}
+          {waiting && (ops || w.me.role === 'shelter') && (
+            <Form
+              submit="Confirm receipt"
+              save={(v) => send('receipt', { qty: Number(v.qty), reason: v.reason })}
+            >
+              <Field
+                label="Accepted items"
+                name="qty"
+                type="number"
+                value={Math.min(a.qty, need?.openQty ?? 0)}
+                min={0}
+                max={Math.min(a.qty, need?.openQty ?? 0)}
+              />
+              <Field label="Reason if partial or rejected" name="reason" optional />
+            </Form>
+          )}
+          {returning && ops && (
+            <Form
+              submit="Confirm physical return"
+              save={(v) => send('restock', { damaged: Number(v.damaged), reason: v.reason })}
+            >
+              <Field label="Damaged items" name="damaged" value={0} type="number" min={0} max={a.qty} />
+              <Field name="reason" label="Inspection notes" />
+            </Form>
+          )}
+          {!offer && (owner || ops) && (
+            <Reason
+              label={ops && a.issue ? 'Resolve issue' : 'Report issue'}
+              save={(reason) => send(ops && a.issue ? 'resolve' : 'issue', { reason })}
+            />
+          )}
+        </>
+      )}
+      <small>
+        {stamp(a.updatedAt)} · {a.id}
+      </small>
+    </article>
+  );
+}
+function Reason({ label, save }: { label: string; save: (reason: string) => Promise<boolean> }) {
+  return (
+    <details>
+      <summary>{label}</summary>
+      <Form submit={label} save={(v) => save(v.reason)}>
+        <Field name="reason" label="Reason" />
+      </Form>
+    </details>
   );
 }

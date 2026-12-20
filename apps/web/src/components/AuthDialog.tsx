@@ -372,6 +372,7 @@ export function AuthDialog({ open, onClose, onSignedIn }: AuthDialogProps) {
                   >
                     Volunteer 2
                   </button>
+                  <button type="button" className="btn" disabled={submitting} onClick={()=>void signInLocalPreset('shelter@local.test','shelter123')}>Railway shelter</button>
                   <button
                     type="button"
                     className="btn"

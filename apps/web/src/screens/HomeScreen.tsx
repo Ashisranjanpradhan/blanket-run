@@ -54,7 +54,7 @@ export function HomeScreen({
             aria-pressed={viewMode === 'locations'}
             onClick={() => setViewMode('locations')}
           >
-            Location cards
+            Map & locations
           </button>
           <button type="button" className="btn" onClick={onRefresh} disabled={loading}>
             {loading ? 'Refreshing…' : 'Refresh'}
@@ -110,11 +110,7 @@ export function HomeScreen({
                     Coords: {shelter.lat.toFixed(3)}, {shelter.lng.toFixed(3)}
                   </span>
                 </div>
-                <button
-                  type="button"
-                  className="btn"
-                  onClick={() => onSelectShelter(shelter.shelterId)}
-                >
+                <button type="button" className="btn" onClick={() => onSelectShelter(shelter.shelterId)}>
                   View shelter needs
                 </button>
               </article>
@@ -133,9 +129,18 @@ export function HomeScreen({
               <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
                 {points.map((point) => (
                   <article key={point.pointId} className="card">
-                    <div style={{ display: 'flex', justifyContent: 'space-between', gap: '0.5rem', alignItems: 'center' }}>
+                    <div
+                      style={{
+                        display: 'flex',
+                        justifyContent: 'space-between',
+                        gap: '0.5rem',
+                        alignItems: 'center',
+                      }}
+                    >
                       <h3 style={{ margin: 0 }}>{point.name}</h3>
-                      <span className={point.availableCount > 0 ? 'badge badge-ok' : 'badge badge-neutral'}>
+                      <span
+                        className={point.availableCount > 0 ? 'badge badge-ok' : 'badge badge-neutral'}
+                      >
                         {point.availableCount} available
                       </span>
                     </div>
@@ -149,7 +154,7 @@ export function HomeScreen({
                       className="btn btn-primary"
                       onClick={() => onSelectPoint(point.pointId)}
                     >
-                      View &amp; claim bundles
+                      Inspect bundles
                     </button>
                   </article>
                 ))}
@@ -167,7 +172,14 @@ export function HomeScreen({
               <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
                 {needs.map((need) => (
                   <article key={`${need.shelterId}-${need.category}-${need.size}`} className="card">
-                    <div style={{ display: 'flex', justifyContent: 'space-between', gap: '0.5rem', alignItems: 'center' }}>
+                    <div
+                      style={{
+                        display: 'flex',
+                        justifyContent: 'space-between',
+                        gap: '0.5rem',
+                        alignItems: 'center',
+                      }}
+                    >
                       <h3 style={{ margin: 0 }}>{need.shelterName}</h3>
                       <UrgencyBadge urgency={need.urgency} />
                     </div>
@@ -175,7 +187,7 @@ export function HomeScreen({
                       <span>
                         Needs <strong>{need.openQty}</strong> × {need.category} ({need.size})
                       </span>
-                      <span>v{need.version}</span>
+                      <span>{need.reservedQty ?? 0} committed</span>
                       <span>Updated {new Date(need.updatedAt).toLocaleTimeString()}</span>
                     </div>
                     <button

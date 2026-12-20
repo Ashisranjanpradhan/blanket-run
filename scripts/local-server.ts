@@ -268,6 +268,7 @@ async function handleDdbCommand(command: unknown): Promise<unknown> {
       if (targetPk !== undefined && item[pkAttr] !== targetPk) return false;
       const skVal = typeof item[skAttr] === 'string' ? (item[skAttr] as string) : '';
       if (skPrefix !== undefined && !skVal.startsWith(skPrefix)) return false;
+      if (KeyConditionExpression.includes('BETWEEN') && (skVal<String(ExpressionAttributeValues?.[':from']) || skVal>String(ExpressionAttributeValues?.[':to']))) return false;
       if (skMax !== undefined && skVal > skMax) return false;
       return true;
     });
@@ -278,22 +279,33 @@ async function handleDdbCommand(command: unknown): Promise<unknown> {
       return ScanIndexForward ? sa.localeCompare(sb) : sb.localeCompare(sa);
     });
 
-    if (Limit !== undefined) {
-      items = items.slice(0, Limit);
-    }
-
-    return { Items: items.map((i) => clone(i)) };
+    const cursor=command.input.ExclusiveStartKey;
+    if(cursor)items=items.slice(items.findIndex(i=>i.PK===cursor.PK&&i.SK===cursor.SK)+1);
+    const last=Limit&&items.length>Limit?items[Limit-1]:undefined;
+    return { Items: items.slice(0,Limit).map(i=>clone(i)),LastEvaluatedKey:last?{PK:last.PK,SK:last.SK,GSI1PK:last.GSI1PK,GSI1SK:last.GSI1SK}:undefined };
   }
 
   if (command instanceof TransactWriteCommand) {
     const txItems = command.input.TransactItems ?? [];
+    const touched=new Set<string>();
+    for(const op of txItems){
+      const target=op.Put?.Item??op.Update?.Key??op.Delete?.Key??op.ConditionCheck?.Key;
+      const id=compositeKey(target?.PK,target?.SK);
+      if(touched.has(id))throw new Error('Duplicate item in transaction '+id);
+      touched.add(id);
+    }
     const reasons: Array<{ Code: string; Message?: string }> = [];
     let failed = false;
 
     // Stage 1: Validate all conditions against current store snapshot (all-or-nothing)
     const stagedWrites: Array<{ type: 'put' | 'delete'; key: string; value?: DdbItem }> = [];
     for (const op of txItems) {
-      if (op.Put) {
+      if (op.ConditionCheck) {
+        const c=op.ConditionCheck;
+        const ok=evalCondition(store.get(compositeKey(c.Key?.PK,c.Key?.SK)),c.ConditionExpression,c.ExpressionAttributeNames,c.ExpressionAttributeValues);
+        if(!ok)failed=true;
+        reasons.push({Code:ok?'None':'ConditionalCheckFailed'});
+      } else if (op.Put) {
         const item = op.Put.Item!;
         const k = compositeKey(item.PK, item.SK);
         const existing = store.get(k);
@@ -453,6 +465,7 @@ function seedLocalAccounts(): void {
   const presets: Array<[string, string, string, string[]]> = [
     ['vol-1', 'volunteer1@local.test', 'volunteer123', ['volunteer']],
     ['vol-2', 'volunteer2@local.test', 'volunteer123', ['volunteer']],
+    ['sh-user', 'shelter@local.test', 'shelter123', ['shelter']],
     ['coord-1', 'coordinator@local.test', 'coordinator123', ['volunteer', 'coordinator']],
     ['admin-1', 'admin@local.test', 'admin1234', ['volunteer', 'coordinator', 'admin']],
   ];
@@ -477,13 +490,7 @@ seedLocalAccounts();
 const { handler: listPoints } = await import('../amplify/functions/list-points/handler');
 const { handler: listBundles } = await import('../amplify/functions/list-bundles/handler');
 const { handler: listNeeds } = await import('../amplify/functions/list-needs/handler');
-const { handler: listEvents } = await import('../amplify/functions/list-events/handler');
-const { handler: claimBundle } = await import('../amplify/functions/claim-bundle/handler');
-const { handler: releaseClaim } = await import('../amplify/functions/release-claim/handler');
-const { handler: extendLease } = await import('../amplify/functions/extend-lease/handler');
-const { handler: createRoute } = await import('../amplify/functions/create-route/handler');
-const { handler: deliverStop } = await import('../amplify/functions/deliver-stop/handler');
-const { handler: getMyRoute } = await import('../amplify/functions/get-my-route/handler');
+const { handler: operations } = await import('../amplify/functions/operations/handler');
 const { handler: expireLeases } = await import('../amplify/functions/expire-leases/handler');
 
 // ---------------------------------------------------------------------------
@@ -491,6 +498,10 @@ const { handler: expireLeases } = await import('../amplify/functions/expire-leas
 // ---------------------------------------------------------------------------
 function seedData(): void {
   store.clear();
+  for(const a of localAccounts.values()){
+    const role=a.groups.at(-1);
+    store.set(compositeKey('PEOPLE',a.userId),{PK:'PEOPLE',SK:a.userId,userId:a.userId,role,name:a.email.split('@')[0],available:true,capacity:100,load:0,version:1,...(role==='shelter'?{shelterId:'sh-railway'}:{})});
+  }
   const now = new Date().toISOString();
   const threeDaysAgo = new Date(Date.now() - 72 * 60 * 60 * 1000).toISOString();
 
@@ -612,11 +623,8 @@ function seedData(): void {
   ];
 
   const countByPoint = new Map<string, number>();
-  const preClaimed = new Set(['bnd-006', 'bnd-007']);
-  for (const [bundleId, pointId] of bundleSpecs) {
-    if (!preClaimed.has(bundleId)) {
-      countByPoint.set(pointId, (countByPoint.get(pointId) ?? 0) + 1);
-    }
+  for (const [, pointId] of bundleSpecs) {
+    countByPoint.set(pointId, (countByPoint.get(pointId) ?? 0) + 1);
   }
 
   for (const p of pointsSeed) {
@@ -629,12 +637,7 @@ function seedData(): void {
     store.set(compositeKey(item.PK, item.SK), item);
   }
 
-  const vol1Lease1 = new Date(Date.now() + 35 * 60_000).toISOString();
-  const vol1Lease2 = new Date(Date.now() + 42 * 60_000).toISOString();
-
   for (const [bundleId, pointId, category, size, condition, qty, ts] of bundleSpecs) {
-    const isDemoClaimed = preClaimed.has(bundleId);
-    const leaseExpiresAt = bundleId === 'bnd-006' ? vol1Lease1 : vol1Lease2;
     const item: Bundle = {
       ...keys.bundle(pointId, bundleId),
       entityType: 'BUNDLE',
@@ -644,148 +647,20 @@ function seedData(): void {
       size,
       condition,
       qty,
-      status: isDemoClaimed ? 'CLAIMED' : 'AVAILABLE',
-      version: isDemoClaimed ? 2 : 1,
-      ...(isDemoClaimed ? { claimedBy: 'vol-1', leaseExpiresAt } : {}),
+      status: 'AVAILABLE',
+      version: 1,
       createdAt: ts,
       updatedAt: ts,
-      ...(!isDemoClaimed
-        ? {
-            GSI1PK: 'STATUS#AVAILABLE',
-            GSI1SK: `${pointId}#${category}#${size}#${bundleId}`,
-          }
-        : {}),
+      GSI1PK: 'STATUS#AVAILABLE',
+      GSI1SK: [pointId,category,size,bundleId].join('#'),
     };
     store.set(compositeKey(item.PK, item.SK), item);
-  }
-
-  // Seed realistic active claims & route for Volunteer 1 (demo showcase)
-  const demoClaims = [
-    {
-      ...keys.claim('vol-1', 'bnd-006'),
-      entityType: 'CLAIM',
-      bundleId: 'bnd-006',
-      pointId: 'pt-north-hall',
-      volunteerId: 'vol-1',
-      category: 'sleeping_bag',
-      size: 'ONE_SIZE',
-      condition: 'good',
-      qty: 5,
-      status: 'ACTIVE',
-      leaseExpiresAt: vol1Lease1,
-      createdAt: now,
-      GSI1PK: 'CLAIM#ACTIVE',
-      GSI1SK: `${vol1Lease1}#bnd-006`,
-    },
-    {
-      ...keys.claim('vol-1', 'bnd-007'),
-      entityType: 'CLAIM',
-      bundleId: 'bnd-007',
-      pointId: 'pt-north-hall',
-      volunteerId: 'vol-1',
-      category: 'thermal_wear',
-      size: 'M',
-      condition: 'new',
-      qty: 12,
-      status: 'ACTIVE',
-      leaseExpiresAt: vol1Lease2,
-      createdAt: now,
-      GSI1PK: 'CLAIM#ACTIVE',
-      GSI1SK: `${vol1Lease2}#bnd-007`,
-    },
-  ];
-  for (const c of demoClaims) {
-    store.set(compositeKey(c.PK, c.SK), c);
-  }
-
-  const demoRoute = {
-    ...keys.route('rt-demo-001'),
-    entityType: 'ROUTE',
-    routeId: 'rt-demo-001',
-    volunteerId: 'vol-1',
-    status: 'ACTIVE',
-    stops: [
-      {
-        stopId: 'stop-demo-1',
-        bundleId: 'bnd-006',
-        pointId: 'pt-north-hall',
-        shelterId: 'sh-railway',
-        shelterName: 'Old Railway Night Shelter',
-        category: 'sleeping_bag',
-        size: 'ONE_SIZE',
-        qty: 5,
-        expectedNeedVersion: 1,
-        expectedOpenQty: 10,
-        status: 'PENDING',
-      },
-      {
-        stopId: 'stop-demo-2',
-        bundleId: 'bnd-007',
-        pointId: 'pt-north-hall',
-        shelterId: 'sh-hospital-gate',
-        shelterName: 'General Hospital Attendant Shelter',
-        category: 'thermal_wear',
-        size: 'M',
-        qty: 12,
-        expectedNeedVersion: 1,
-        expectedOpenQty: 16,
-        status: 'PENDING',
-      },
-    ],
-    createdAt: now,
-    updatedAt: now,
-  };
-  store.set(compositeKey(demoRoute.PK, demoRoute.SK), demoRoute);
-
-  const vol1Meta = {
-    ...keys.volunteerMeta('vol-1'),
-    entityType: 'VOLUNTEER',
-    userId: 'vol-1',
-    displayName: 'volunteer1@local.test',
-    activeRouteId: 'rt-demo-001',
-    updatedAt: now,
-  };
-  store.set(compositeKey(vol1Meta.PK, vol1Meta.SK), vol1Meta);
-
-  const seedEvents = [
-    {
-      ...keys.event('bnd-006', now, 'CLAIM'),
-      entityType: 'EVENT',
-      entityId: 'bnd-006',
-      action: 'CLAIM',
-      actor: 'vol-1',
-      before: { status: 'AVAILABLE', version: 1 },
-      after: { status: 'CLAIMED', version: 2, claimedBy: 'vol-1', leaseExpiresAt: vol1Lease1 },
-      createdAt: now,
-      GSI1PK: 'EVENT_LOG',
-      GSI1SK: `${now}#bnd-006`,
-    },
-    {
-      ...keys.event('bnd-007', now, 'CLAIM'),
-      entityType: 'EVENT',
-      entityId: 'bnd-007',
-      action: 'CLAIM',
-      actor: 'vol-1',
-      before: { status: 'AVAILABLE', version: 1 },
-      after: { status: 'CLAIMED', version: 2, claimedBy: 'vol-1', leaseExpiresAt: vol1Lease2 },
-      createdAt: now,
-      GSI1PK: 'EVENT_LOG',
-      GSI1SK: `${now}#bnd-007`,
-    },
-  ];
-  for (const ev of seedEvents) {
-    store.set(compositeKey(ev.PK, ev.SK), ev);
   }
 
   for (const s of sheltersSeed) {
-    const item = {
-      ...keys.shelterMeta(s.shelterId),
-      entityType: 'SHELTER',
-      ...s,
-    };
+    const item = { ...keys.shelterMeta(s.shelterId), entityType: 'SHELTER', ...s };
     store.set(compositeKey(item.PK, item.SK), item);
   }
-
   for (const [shelterId, shelterName, category, size, openQty, urgency] of needSpecs) {
     const item: ShelterNeed = {
       ...keys.need(shelterId, category, size),
@@ -819,18 +694,19 @@ interface RouteDef {
 }
 
 const ROUTES: RouteDef[] = [
+  {method:'GET',regex:/^\/reports$/,paramNames:[],protected:true,handler:operations},
+  { method: 'GET', regex: /^\/workspace$/, paramNames: [], protected:true, handler: operations },
+  { method: 'POST', regex: /^\/actions\/([^/]+)$/, paramNames: ['action'], protected:true, handler: operations },
   { method: 'GET', regex: /^\/points$/, paramNames: [], protected: false, handler: listPoints },
   { method: 'GET', regex: /^\/points\/([^/]+)\/bundles$/, paramNames: ['id'], protected: false, handler: listBundles },
-  { method: 'GET', regex: /^\/me\/points\/([^/]+)\/bundles$/, paramNames: ['id'], protected: true, handler: listBundles },
+  { method: 'GET', regex: /^\/me\/points\/([^/]+)\/bundles$/, paramNames: ['id'], protected: true, handler: operations },
   { method: 'GET', regex: /^\/needs$/, paramNames: [], protected: false, handler: listNeeds },
-  { method: 'GET', regex: /^\/shelters\/needs$/, paramNames: [], protected: true, handler: listNeeds },
-  { method: 'POST', regex: /^\/bundles\/([^/]+)\/claim$/, paramNames: ['id'], protected: true, handler: claimBundle },
-  { method: 'POST', regex: /^\/claims\/([^/]+)\/release$/, paramNames: ['bundleId'], protected: true, handler: releaseClaim },
-  { method: 'POST', regex: /^\/claims\/([^/]+)\/extend$/, paramNames: ['bundleId'], protected: true, handler: extendLease },
-  { method: 'POST', regex: /^\/routes$/, paramNames: [], protected: true, handler: createRoute },
-  { method: 'POST', regex: /^\/routes\/([^/]+)\/stops\/([^/]+)\/deliver$/, paramNames: ['id', 'stopId'], protected: true, handler: deliverStop },
-  { method: 'GET', regex: /^\/me\/route$/, paramNames: [], protected: true, handler: getMyRoute },
-  { method: 'GET', regex: /^\/events$/, paramNames: [], protected: true, handler: listEvents },
+  { method: 'GET', regex: /^\/shelters\/needs$/, paramNames: [], protected: true, handler: operations },
+  { method: 'POST', regex: /^\/bundles\/([^/]+)\/claim$/, paramNames: ['id'], protected: true, handler: operations },
+  { method: 'POST', regex: /^\/claims\/([^/]+)\/release$/, paramNames: ['bundleId'], protected: true, handler: operations },
+  { method: 'POST', regex: /^\/claims\/([^/]+)\/extend$/, paramNames: ['bundleId'], protected: true, handler: operations },
+  { method: 'GET', regex: /^\/me\/route$/, paramNames: [], protected: true, handler: operations },
+  { method: 'GET', regex: /^\/events$/, paramNames: [], protected: true, handler: operations },
 ];
 
 function parseLocalAuth(authHeader?: string): { sub: string; email: string; groups: string[] } | null {
@@ -860,7 +736,7 @@ async function readBody(req: http.IncomingMessage): Promise<string> {
 
 const PORT = Number(process.env.PORT ?? 3001);
 
-const server = http.createServer(async (req, res) => {
+export const server = http.createServer(async (req, res) => {
   try {
     const method = req.method ?? 'GET';
     if (method === 'OPTIONS') {
@@ -1047,6 +923,12 @@ const server = http.createServer(async (req, res) => {
         return;
       }
       item.openQty = newQty;
+      item.closed = newQty<=0;
+      item.requestedQty = newQty+Number(item.deliveredQty??0);
+      if(newQty>0){
+        item.GSI1PK='SHELTER_OPEN';
+        item.GSI1SK=[URGENCY_RANK[item.urgency as UrgencyLevel],shelterId,category,size].join('#');
+      }
       item.version = Number(item.version ?? 1) + 1;
       item.updatedAt = new Date().toISOString();
       if (newQty <= 0) {
@@ -1061,6 +943,7 @@ const server = http.createServer(async (req, res) => {
       if (payload.forceExpireAll) {
         const past = new Date(Date.now() - 60_000).toISOString();
         for (const item of store.values()) {
+          if(item.PK==='RUNS'&&item.leaseExpiresAt) item.leaseExpiresAt=past;
           if (item.entityType === 'CLAIM') {
             item.leaseExpiresAt = past;
             item.GSI1SK = `${past}#${String(item.bundleId)}`;
@@ -1168,6 +1051,9 @@ const server = http.createServer(async (req, res) => {
   }
 });
 
+const sweep=setInterval(()=>void expireLeases().catch(console.error),300_000);
+sweep.unref();
+server.once('close',()=>clearInterval(sweep));
 server.listen(PORT, '127.0.0.1', () => {
   console.log(`Blanket Run local API server running at http://localhost:${PORT}`);
   console.log('Seeded 3 collection points, 20 bundles (2 aged >48h), 4 shelters, 8 needs.');

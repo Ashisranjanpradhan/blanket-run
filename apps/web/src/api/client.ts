@@ -1,3 +1,4 @@
+import type { Workspace, Stock } from '../../../../amplify/functions/operations/model';
 import { fetchAuthSession } from 'aws-amplify/auth';
 import { appConfig, getLocalUser, isAuthConfigured, isLocalMode } from '../config';
 
@@ -5,7 +6,7 @@ export type ItemCategory = 'blanket' | 'jacket' | 'sleeping_bag' | 'thermal_wear
 export type ItemSize = 'S' | 'M' | 'L' | 'XL' | 'CHILD' | 'ONE_SIZE' | 'OTHER';
 export type ItemCondition = 'new' | 'good' | 'fair';
 export type UrgencyLevel = 'CRITICAL' | 'HIGH' | 'MEDIUM' | 'LOW';
-export type BundleStatus = 'AVAILABLE' | 'CLAIMED' | 'DELIVERED';
+export type BundleStatus = Stock['status'];
 
 export interface CollectionPointSummary {
   pointId: string;
@@ -50,69 +51,10 @@ export interface ShelterNeedItem {
   category: ItemCategory;
   size: ItemSize;
   openQty: number;
+  reservedQty?: number;
   urgency: UrgencyLevel;
   version: number;
   updatedAt: string;
-}
-
-export interface ClaimSummary {
-  bundleId: string;
-  pointId: string;
-  category: ItemCategory;
-  size: ItemSize;
-  condition: ItemCondition;
-  qty: number;
-  leaseExpiresAt: string;
-  createdAt: string;
-}
-
-export interface RouteStopView {
-  stopId: string;
-  bundleId: string;
-  pointId: string;
-  shelterId: string;
-  shelterName: string;
-  category: ItemCategory;
-  size: ItemSize;
-  qty: number;
-  expectedNeedVersion: number;
-  expectedOpenQty: number;
-  status: 'PENDING' | 'DELIVERED' | 'FLAGGED';
-  warning?: string;
-  deliveredAt?: string;
-  liveStatus?: 'READY' | 'NEED_CHANGED' | 'NEED_CLOSED' | 'BUNDLE_LOST';
-  liveWarning?: string;
-  currentOpenQty?: number;
-  currentNeedVersion?: number;
-}
-
-export interface RouteView {
-  routeId: string;
-  volunteerId: string;
-  status: 'ACTIVE' | 'COMPLETED';
-  stops: RouteStopView[];
-  createdAt: string;
-  updatedAt: string;
-}
-
-export interface AuditEventView {
-  entityId: string;
-  action: string;
-  actor: string;
-  reason?: string;
-  before: Record<string, unknown> | null;
-  after: Record<string, unknown> | null;
-  createdAt: string;
-}
-
-export interface DeliverStopResult {
-  status: 'DELIVERED' | 'NEED_CHANGED' | 'NEED_CLOSED' | 'BUNDLE_LOST' | 'REROUTED';
-  warning?: string;
-  currentOpenQty?: number;
-  currentVersion?: number;
-  expectedNeedVersion?: number;
-  routeStatus?: 'ACTIVE' | 'COMPLETED';
-  stops?: RouteStopView[];
 }
 
 export class ApiError extends Error {
@@ -192,11 +134,7 @@ async function request<T>(
 export const apiClient = {
   listPoints: () => request<{ points: CollectionPointSummary[] }>('/points'),
 
-  listBundles: (
-    pointId: string,
-    filters?: { category?: string; size?: string },
-    signedIn = false,
-  ) => {
+  listBundles: (pointId: string, filters?: { category?: string; size?: string }, signedIn = false) => {
     const params = new URLSearchParams();
     if (filters?.category) params.set('category', filters.category);
     if (filters?.size) params.set('size', filters.size);
@@ -215,76 +153,17 @@ export const apiClient = {
     return request<{ needs: ShelterNeedItem[]; shelters: ShelterSummary[] }>(path);
   },
 
-  claimBundle: (bundleId: string, pointId: string, version: number, idempotencyKey?: string) =>
-    request<{
-      bundleId: string;
-      pointId: string;
-      status: 'CLAIMED';
-      version: number;
-      leaseExpiresAt: string;
-    }>(`/bundles/${encodeURIComponent(bundleId)}/claim`, {
+  reports: (from: number, to: number, cursor = '') =>
+    request<{ events: Workspace['events']; cursor?: string }>(
+      '/reports?from=' + from + '&to=' + to + '&cursor=' + cursor,
+      { authRequired: true },
+    ),
+  workspace: () => request<Workspace>('/workspace', { authRequired: true }),
+  action: (name: string, body: Record<string, unknown>, idempotencyKey: string) =>
+    request<Record<string, unknown>>('/actions/' + name, {
       method: 'POST',
       authRequired: true,
+      body,
       idempotencyKey,
-      body: { pointId, version },
-    }),
-
-  releaseClaim: (bundleId: string, pointId?: string, reason?: string) =>
-    request<{ bundleId: string; pointId: string; status: 'AVAILABLE'; version: number }>(
-      `/claims/${encodeURIComponent(bundleId)}/release`,
-      {
-        method: 'POST',
-        authRequired: true,
-        body: { pointId, reason },
-      },
-    ),
-
-  extendLease: (bundleId: string, pointId?: string) =>
-    request<{ bundleId: string; pointId: string; leaseExpiresAt: string; version: number }>(
-      `/claims/${encodeURIComponent(bundleId)}/extend`,
-      {
-        method: 'POST',
-        authRequired: true,
-        body: { pointId },
-      },
-    ),
-
-  createRoute: (
-    stops: Array<{
-      bundleId: string;
-      pointId: string;
-      shelterId: string;
-      category: ItemCategory;
-      size: ItemSize;
-    }>,
-  ) =>
-    request<{ route: RouteView }>('/routes', {
-      method: 'POST',
-      authRequired: true,
-      body: { stops },
-    }),
-
-  deliverStop: (
-    routeId: string,
-    stopId: string,
-    action: 'deliver' | 'deliver_anyway' | 'reroute' = 'deliver',
-  ) =>
-    request<DeliverStopResult>(
-      `/routes/${encodeURIComponent(routeId)}/stops/${encodeURIComponent(stopId)}/deliver`,
-      {
-        method: 'POST',
-        authRequired: true,
-        body: { action },
-      },
-    ),
-
-  getMyRoute: () =>
-    request<{ route: RouteView | null; claims: ClaimSummary[] }>('/me/route', {
-      authRequired: true,
-    }),
-
-  listEvents: (limit = 40) =>
-    request<{ events: AuditEventView[] }>(`/events?limit=${limit}`, {
-      authRequired: true,
     }),
 };

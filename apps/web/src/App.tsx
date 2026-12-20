@@ -1,342 +1,438 @@
 import { useCallback, useEffect, useState } from 'react';
-import { fetchAuthSession, getCurrentUser, signOut } from 'aws-amplify/auth';
+import { getCurrentUser, signOut } from 'aws-amplify/auth';
 import { Hub } from 'aws-amplify/utils';
 import {
   apiClient,
+  ApiError,
   type CollectionPointSummary,
   type ShelterNeedItem,
   type ShelterSummary,
 } from './api/client';
+import { isApiConfigured, isAuthConfigured, isLocalMode, clearLocalUser, getLocalUser } from './config';
 import { AuthDialog } from './components/AuthDialog';
 import { LeaseAlarmBanner } from './components/LeaseAlarmBanner';
 import { SamChatbot } from './components/SamChatbot';
-import { ToastRegion, type ToastMessage } from './components/ToastRegion';
-import {
-  appConfig,
-  clearLocalUser,
-  getLocalUser,
-  isApiConfigured,
-  isAuthConfigured,
-  isLocalMode,
-  resolveRole,
-  type UserRole,
-} from './config';
-import { CoordinatorScreen } from './screens/CoordinatorScreen';
 import { HomeScreen } from './screens/HomeScreen';
-import { MyRouteScreen } from './screens/MyRouteScreen';
 import { PointDetailScreen } from './screens/PointDetailScreen';
 import { ShelterDetailScreen } from './screens/ShelterDetailScreen';
+import { MyRouteScreen, Opportunities } from './screens/MyRouteScreen';
+import { Inventory, Requests, Profile, Users, Locations } from './screens/Catalog';
+import { CoordinatorScreen, Reports } from './screens/CoordinatorScreen';
+import { Title } from './screens/common';
+import {
+  active,
+  blocked,
+  pretty,
+  stamp,
+  type Actions,
+  type Workspace,
+  type Data,
+} from './screens/workflow';
 
-type Screen =
-  | { name: 'home' }
-  | { name: 'point'; pointId: string }
-  | { name: 'shelter'; shelterId: string }
-  | { name: 'route' }
-  | { name: 'coordinator' };
-
+const labels: Record<string, string> = {
+  home: 'Overview',
+  find: 'Find deliveries',
+  route: 'Deliveries',
+  history: 'History',
+  profile: 'Profile',
+  requests: 'Requests',
+  operations: 'Operations',
+  inventory: 'Inventory',
+  locations: 'Locations',
+  reports: 'Reports',
+  access: 'Users',
+  alerts: 'Alerts',
+};
+const go = (page: string) => {
+  location.hash = page;
+};
+// A retry keeps its key until the server returns a definitive result.
+class RequestTracker {
+  private sequence = 0;
+  private submitting = false;
+  private pending = new Map<string, string>();
+  invalidate() {
+    return ++this.sequence;
+  }
+  current(n: number) {
+    return this.sequence === n;
+  }
+  start() {
+    if (this.submitting) return false;
+    this.submitting = true;
+    return true;
+  }
+  finish() {
+    this.submitting = false;
+  }
+  retryKey(code: string) {
+    const key = this.pending.get(code) ?? crypto.randomUUID();
+    this.pending.set(code, key);
+    return key;
+  }
+  forget(code: string) {
+    this.pending.delete(code);
+  }
+  reset() {
+    this.invalidate();
+    this.pending.clear();
+  }
+}
 export function App() {
-  const [screen, setScreen] = useState<Screen>({ name: 'home' });
-  const [points, setPoints] = useState<CollectionPointSummary[]>([]);
-  const [needs, setNeeds] = useState<ShelterNeedItem[]>([]);
-  const [shelters, setShelters] = useState<ShelterSummary[]>([]);
-  const [loading, setLoading] = useState(false);
-  const [apiError, setApiError] = useState<string | null>(null);
-  const [userEmail, setUserEmail] = useState<string | null>(null);
-  const [userRole, setUserRole] = useState<UserRole>('volunteer');
-  const [authOpen, setAuthOpen] = useState(false);
-  const [toasts, setToasts] = useState<ToastMessage[]>([]);
-
-  const signedIn = Boolean(userEmail);
-
-  const notify = useCallback((text: string, tone: ToastMessage['tone'] = 'info') => {
-    const id = crypto.randomUUID();
-    setToasts((prev) => [...prev.slice(-3), { id, text, tone }]);
+  const [account, user] = useState<string | null>(null),
+    [auth, open] = useState(false);
+  const [path, nav] = useState(location.hash.slice(1));
+  const [points, setPoints] = useState<CollectionPointSummary[]>([]),
+    [needs, setNeeds] = useState<ShelterNeedItem[]>([]),
+    [shelters, setShelters] = useState<ShelterSummary[]>([]);
+  const [data, set] = useState<Workspace>(),
+    [busy, lock] = useState(false),
+    [loading, setLoading] = useState(false),
+    [error, fail] = useState(''),
+    [notice, say] = useState(''),
+    [synced, sync] = useState(0),
+    [now, tick] = useState(() => Date.now());
+  const [requests] = useState(() => new RequestTracker());
+  const w = data?.me.userId === account ? data : undefined;
+  const check = useCallback(async () => {
+    let id: string | null = null;
+    if (isLocalMode) id = getLocalUser()?.userId ?? null;
+    else if (isAuthConfigured)
+      try {
+        id = (await getCurrentUser()).userId;
+      } catch {
+        id = null;
+      }
+    user(id);
+    open(false);
   }, []);
-
-  const dismissToast = useCallback((id: string) => {
-    setToasts((prev) => prev.filter((t) => t.id !== id));
-  }, []);
-
-  const checkSession = useCallback(async () => {
-    if (isLocalMode) {
-      const local = getLocalUser();
-      setUserEmail(local ? local.email : null);
-      setUserRole(local ? resolveRole(local.groups) : 'volunteer');
+  useEffect(() => {
+    queueMicrotask(check);
+    const stop = Hub.listen('auth', ({ payload }) => {
+      if (['signedIn', 'signedOut'].includes(payload.event)) void check();
+    });
+    function change() {
+      nav(location.hash.slice(1));
+      window.scrollTo(0, 0);
+    }
+    window.addEventListener('hashchange', change);
+    window.addEventListener('storage', check);
+    return () => {
+      stop();
+      window.removeEventListener('hashchange', change);
+      window.removeEventListener('storage', check);
+    };
+  }, [check]);
+  const load = useCallback(async () => {
+    if (!isApiConfigured) {
+      fail('Set VITE_API_URL to connect the API.');
       return;
     }
-    if (!isAuthConfigured) {
-      setUserEmail(null);
-      setUserRole('volunteer');
-      return;
-    }
-    try {
-      const [user, session] = await Promise.all([getCurrentUser(), fetchAuthSession()]);
-      const rawGroups = session.tokens?.idToken?.payload['cognito:groups'];
-      const groups = Array.isArray(rawGroups) ? rawGroups.map(String) : [];
-      setUserEmail(user.signInDetails?.loginId ?? user.username);
-      setUserRole(resolveRole(groups));
-    } catch {
-      setUserEmail(null);
-      setUserRole('volunteer');
-    }
-  }, []);
-
-  const loadOverview = useCallback(async () => {
-    if (!isApiConfigured) return;
+    const n = requests.invalidate();
     setLoading(true);
     try {
-      const [pointsData, needsData] = await Promise.all([
+      const [p, r, session] = await Promise.all([
         apiClient.listPoints(),
-        apiClient.listNeeds(signedIn),
+        apiClient.listNeeds(false),
+        account ? apiClient.workspace() : undefined,
       ]);
-      setPoints(pointsData.points);
-      setNeeds(needsData.needs);
-      setShelters(needsData.shelters);
-      setApiError(null);
-    } catch (err) {
-      setApiError(err instanceof Error ? err.message : 'Unable to reach Blanket Run API');
-    } finally {
-      setLoading(false);
-    }
-  }, [signedIn]);
-
-  useEffect(() => {
-    void checkSession();
-    const unsub = Hub.listen('auth', ({ payload }) => {
-      if (payload.event === 'signedIn') {
-        void checkSession();
-        setAuthOpen(false);
-      } else if (payload.event === 'signedOut') {
-        setUserEmail(null);
+      if (!requests.current(n)) return;
+      setPoints(p.points);
+      setNeeds(r.needs);
+      setShelters(r.shelters);
+      set(session);
+      sync(Date.now());
+      tick(Date.now());
+      fail('');
+    } catch (e) {
+      if (!requests.current(n)) return;
+      if (e instanceof ApiError && [401, 403].includes(e.status)) {
+        set(undefined);
+        if (e.status === 401) {
+          clearLocalUser();
+          user(null);
+          open(true);
+        }
       }
-    });
-    return () => unsub();
-  }, [checkSession]);
-
+      fail(e instanceof Error ? e.message : 'Refresh failed. Check connection.');
+    } finally {
+      if (requests.current(n)) setLoading(false);
+    }
+  }, [account, requests]);
   useEffect(() => {
-    void loadOverview();
-  }, [loadOverview]);
-
-  useEffect(() => {
-    const titles: Record<Screen['name'], string> = {
-      home: 'Home | Blanket Run',
-      point: 'Collection Point | Blanket Run',
-      shelter: 'Shelter Needs | Blanket Run',
-      route: 'My Route | Blanket Run',
-      coordinator: 'Coordinator | Blanket Run',
+    queueMicrotask(load);
+    const timer = setInterval(load, account ? 15000 : 30000);
+    const clock = setInterval(() => tick(Date.now()), 10000);
+    window.addEventListener('focus', load);
+    return () => {
+      requests.invalidate();
+      clearInterval(timer);
+      clearInterval(clock);
+      window.removeEventListener('focus', load);
     };
-    document.title = titles[screen.name];
-  }, [screen]);
-
-  const handleSignOut = async () => {
-    if (isLocalMode) {
-      clearLocalUser();
-    } else {
-      await signOut();
-    }
-    setUserEmail(null);
-    setUserRole('volunteer');
-    notify('Signed out.', 'info');
-  };
-
-  const runLocalAction = async (path: string, body: Record<string, unknown>, label: string) => {
+  }, [load, account, requests]);
+  useEffect(() => {
+    if (!notice) return;
+    const timer = setTimeout(() => say(''), 5500);
+    return () => clearTimeout(timer);
+  }, [notice]);
+  const ops = w?.me.role === 'admin' || w?.me.role === 'coordinator',
+    shelter = w?.me.role === 'shelter';
+  const tabs = !w
+    ? ['home']
+    : ops
+      ? [
+          'operations',
+          'inventory',
+          'requests',
+          'find',
+          'route',
+          'reports',
+          'locations',
+          ...(w.me.role === 'admin' ? ['access'] : []),
+          'history',
+          'alerts',
+          'profile',
+          'home',
+        ]
+      : shelter
+        ? ['requests', 'route', 'history', 'alerts', 'profile', 'home']
+        : ['find', 'route', 'history', 'alerts', 'profile', 'home'];
+  const [raw, filter] = path.split('/');
+  const first =
+    w && !ops && !shelter && w.runs.some((a) => active(a) || a.status === 'OFFERED') ? 'route' : tabs[0];
+  const page = raw === 'point' || raw === 'shelter' || tabs.includes(raw) ? raw : first;
+  const unread = w?.notifications.filter((n) => n.at > (w.me.readAt ?? '')).length ?? 0;
+  useEffect(() => {
+    document.title = (labels[page] ?? 'Locations') + ' | Blanket Run';
+  }, [page]);
+  async function act(name: string, body: Data, next?: string) {
+    if (!requests.start()) return false;
+    lock(true);
+    say('');
+    const code = JSON.stringify([account, name, body]);
+    const key = requests.retryKey(code);
     try {
-      const res = await fetch(`${appConfig.apiUrl}${path}`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(body),
-      });
-      const data = (await res.json().catch(() => ({}))) as Record<string, unknown>;
-      if (!res.ok) throw new Error(String(data.error ?? `Action failed (${res.status})`));
-      notify(`${label}${data.expiredCount !== undefined ? ` (expired: ${data.expiredCount})` : ''}`, 'info');
-      await loadOverview();
-    } catch (err) {
-      notify(err instanceof Error ? err.message : 'Local action failed', 'danger');
+      const result = await apiClient.action(name, body, key);
+      requests.forget(code);
+      await load();
+      say(
+        result.overcommitted
+          ? 'Request saved. Review active deliveries for excess commitments.'
+          : name === 'donation'
+            ? String(result.accepted) + ' items accepted · ' + String(result.rejected) + ' rejected.'
+            : name === 'reserve'
+              ? 'Pickup reserved. Follow the instructions below.'
+              : 'Saved · ' + pretty(name),
+      );
+      if (next) go(next);
+      return true;
+    } catch (e) {
+      if (e instanceof ApiError && e.status > 0 && e.status < 500) requests.forget(code);
+      await load();
+      say(
+        e instanceof ApiError
+          ? e.message
+          : 'Could not confirm the result. Retry the same action to check.',
+      );
+      return false;
+    } finally {
+      lock(false);
+      requests.finish();
     }
+  }
+  const props: Actions | undefined = w ? { w, now, ops, go, act } : undefined;
+  const point = points.find((p) => p.pointId === filter),
+    site = shelters.find((s) => s.shelterId === filter);
+  const find = (id: string) => {
+    go(shelter ? 'requests' : 'find/' + id);
+    if (!account) open(true);
   };
-
+  const current = w?.runs.find((a) => a.volunteerId === w.me.userId && active(a));
+  const task =
+    current && w
+      ? current.qty +
+        ' × ' +
+        pretty(current.category) +
+        ' · ' +
+        pretty(current.status) +
+        ' · ' +
+        w.points.find((p) => p.pointId === current.pointId)?.name +
+        ' → ' +
+        w.shelters.find((s) => s.shelterId === current.shelterId)?.name +
+        (current.leaseExpiresAt ? ' · ' + stamp(current.leaseExpiresAt) : '')
+      : undefined;
+  const logout = async () => {
+    if (isLocalMode) clearLocalUser();
+    else await signOut();
+    requests.reset();
+    set(undefined);
+    user(null);
+    say('');
+    go('home');
+  };
   return (
     <>
-      <a href="#main-heading" className="visually-hidden skip-link">
-        Skip to main content
+      <a
+        href="#content"
+        onClick={(e) => {
+          e.preventDefault();
+          document.getElementById('content')?.focus();
+        }}
+        className="visually-hidden skip-link"
+      >
+        Skip to content
       </a>
-
       <header className="app-header">
         <div className="header-inner">
-          <button
-            type="button"
-            className="brand-btn"
-            onClick={() => setScreen({ name: 'home' })}
-          >
+          <button className="brand-btn" onClick={() => go(first)}>
             Blanket Run
           </button>
-
-          <nav aria-label="Primary" className="primary-nav">
-            <button
-              type="button"
-              className="nav-btn"
-              aria-current={screen.name === 'home' ? 'page' : undefined}
-              onClick={() => setScreen({ name: 'home' })}
-            >
-              Overview
-            </button>
-            <button
-              type="button"
-              className="nav-btn"
-              aria-current={screen.name === 'route' ? 'page' : undefined}
-              onClick={() => setScreen({ name: 'route' })}
-            >
-              My Route
-            </button>
-            <button
-              type="button"
-              className="nav-btn"
-              aria-current={screen.name === 'coordinator' ? 'page' : undefined}
-              onClick={() => setScreen({ name: 'coordinator' })}
-            >
-              Coordinator
-            </button>
-
-            {signedIn ? (
-              <div className="btn-group">
-                <span className={userRole === 'volunteer' ? 'badge badge-ok' : 'badge badge-warn'}>
-                  {userRole.toUpperCase()} · {userEmail}
-                </span>
-                <button type="button" className="btn" onClick={() => void handleSignOut()}>
-                  Sign out
-                </button>
-              </div>
+          <div className="btn-group">
+            {isLocalMode && <small>Local demo</small>}
+            {w && (
+              <span className="badge badge-ok">
+                {w.me.name} · {w.me.role}
+              </span>
+            )}
+            {account ? (
+              <button className="btn" disabled={busy} onClick={() => void logout()}>
+                Sign out
+              </button>
             ) : (
-              <button type="button" className="btn btn-primary" onClick={() => setAuthOpen(true)}>
+              <button className="btn btn-primary" onClick={() => open(true)}>
                 Sign in
               </button>
             )}
+          </div>
+          <nav className="primary-nav" aria-label="Primary">
+            {tabs.map((t) => (
+              <button
+                key={t}
+                className="nav-btn"
+                aria-current={t === page ? 'page' : undefined}
+                onClick={() => go(t)}
+              >
+                {t === 'find' && ops ? 'Dispatch' : labels[t]}
+                {t === 'alerts' && unread ? ' (' + unread + ')' : ''}
+              </button>
+            ))}
           </nav>
         </div>
       </header>
-
-      <main className="main-container">
-        {isLocalMode && (
-          <div role="region" aria-label="Local testing controls" className="banner banner-info" style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', alignItems: 'center', justifyContent: 'space-between' }}>
-            <span>
-              <strong>Local Testing Mode</strong> (in-memory DynamoDB + real Lambda handlers)
-            </span>
-            <div className="btn-group">
-              <button
-                type="button"
-                className="btn"
-                onClick={() => void runLocalAction('/_local/bump-need', { shelterId: 'sh-railway', category: 'blanket', size: 'ONE_SIZE', openQty: 4 }, 'Bumped Railway blanket need to qty 4 (next version)')}
-              >
-                Bump Railway Need (4)
-              </button>
-              <button
-                type="button"
-                className="btn"
-                onClick={() => void runLocalAction('/_local/bump-need', { shelterId: 'sh-railway', category: 'blanket', size: 'ONE_SIZE', openQty: 0 }, 'Closed Railway blanket need (qty 0)')}
-              >
-                Close Railway Need (0)
-              </button>
-              <button
-                type="button"
-                className="btn"
-                onClick={() => void runLocalAction('/_local/expire-leases', { forceExpireAll: true }, 'Ran expireLeases handler')}
-              >
-                Expire All Leases
-              </button>
-              <button
-                type="button"
-                className="btn"
-                onClick={() => void runLocalAction('/_local/reset', {}, 'Reset & re-seeded local data')}
-              >
-                Reset Seed Data
-              </button>
-            </div>
-          </div>
-        )}
-
-        {!isApiConfigured && (
-          <div role="status" className="banner banner-info">
-            Backend API not connected yet. Run <code>npx ampx sandbox</code> and copy the outputs into{' '}
-            <code>apps/web/.env</code> (see <code>apps/web/.env.example</code>).
-          </div>
-        )}
-
-        {apiError && (
+      <main className="main-container" id="content" tabIndex={-1}>
+        <div className="sync">
+          <span>
+            {error
+              ? 'Refresh failed · displayed data may be stale'
+              : synced
+                ? 'Updated ' + new Date(synced).toLocaleTimeString()
+                : 'Connecting…'}
+          </span>
+          <button className="nav-btn" disabled={loading} onClick={() => void load()}>
+            Refresh
+          </button>
+        </div>
+        {error && (
           <div role="alert" className="banner banner-danger">
-            {apiError}
+            {error}
           </div>
         )}
-
-        {screen.name === 'home' && (
-          <HomeScreen
-            points={points}
-            needs={needs}
-            shelters={shelters}
-            loading={loading}
-            onSelectPoint={(pointId) => setScreen({ name: 'point', pointId })}
-            onSelectShelter={(shelterId) => setScreen({ name: 'shelter', shelterId })}
-            onRefresh={() => void loadOverview()}
-          />
+        {notice && (
+          <button role="status" className="feedback" onClick={() => say('')}>
+            {notice} ×
+          </button>
         )}
-
-        {screen.name === 'point' && (
-          <PointDetailScreen
-            pointId={screen.pointId}
-            signedIn={signedIn}
-            userRole={userRole}
-            onBack={() => setScreen({ name: 'home' })}
-            onRequireSignIn={() => setAuthOpen(true)}
-            onNotify={notify}
-            onClaimChanged={() => void loadOverview()}
-          />
-        )}
-
-        {screen.name === 'shelter' && (
-          <ShelterDetailScreen
-            shelter={shelters.find((s) => s.shelterId === screen.shelterId)}
-            needs={needs.filter((n) => n.shelterId === screen.shelterId)}
-            signedIn={signedIn}
-            onBack={() => setScreen({ name: 'home' })}
-            onRequireSignIn={() => setAuthOpen(true)}
-          />
-        )}
-
-        {screen.name === 'route' && (
-          <MyRouteScreen
-            signedIn={signedIn}
-            needs={needs}
-            onRequireSignIn={() => setAuthOpen(true)}
-            onNotify={notify}
-            onDataChanged={() => void loadOverview()}
-          />
-        )}
-
-        {screen.name === 'coordinator' && (
-          <CoordinatorScreen
-            signedIn={signedIn}
-            userRole={userRole}
-            points={points}
-            needs={needs}
-            onRequireSignIn={() => setAuthOpen(true)}
-            onNotify={notify}
-          />
-        )}
+        <fieldset disabled={busy} className="workspace" key={account ?? 'public'}>
+          {props &&
+            page !== 'route' &&
+            w?.runs.some(
+              (a) =>
+                a.volunteerId === account &&
+                ['RESERVED', 'IN_TRANSIT'].includes(a.status) &&
+                blocked(
+                  w.requests.find(
+                    (n) => n.shelterId === a.shelterId && n.size === a.size && n.category === a.category,
+                  ),
+                  now,
+                ),
+            ) && (
+              <div role="alert" className="banner banner-warn">
+                A destination needs review before pickup or handover.{' '}
+                <button className="btn" onClick={() => go('route')}>
+                  Review deliveries
+                </button>
+              </div>
+            )}
+          {props && <LeaseAlarmBanner {...props} />}
+          {page === 'point' && point ? (
+            <PointDetailScreen point={point} back={() => go('home')} find={find} />
+          ) : page === 'shelter' && site ? (
+            <ShelterDetailScreen
+              shelter={site}
+              needs={needs.filter((n) => n.shelterId === filter)}
+              back={() => go('home')}
+              find={() => find(site.shelterId)}
+            />
+          ) : page === 'home' ? (
+            <HomeScreen
+              points={points}
+              shelters={shelters}
+              needs={needs}
+              loading={loading}
+              onSelectPoint={(id) => go('point/' + id)}
+              onSelectShelter={(id) => go('shelter/' + id)}
+              onRefresh={() => void load()}
+            />
+          ) : props && w ? (
+            <div key={page + w.me.role}>
+              {page === 'operations' && <CoordinatorScreen {...props} />}
+              {page === 'inventory' && <Inventory {...props} />}
+              {page === 'requests' && <Requests {...props} />}
+              {page === 'locations' && <Locations {...props} />}
+              {page === 'access' && <Users {...props} />}
+              {page === 'find' && <Opportunities {...props} filter={filter} />}
+              {(page === 'route' || page === 'history') && (
+                <MyRouteScreen {...props} history={page === 'history'} filter={filter} />
+              )}
+              {page === 'profile' && <Profile {...props} key={w.me.version} />}
+              {page === 'reports' && <Reports {...props} />}
+              {page === 'alerts' && (
+                <>
+                  <Title title="Notifications" sub="Latest 100 updates for your account and role." />
+                  <button className="btn" onClick={() => void act('read', {})}>
+                    Mark all read
+                  </button>
+                  {w.notifications.map((n) => (
+                    <div className="line" key={n.id}>
+                      {n.at > (w.me.readAt ?? '') ? '● ' : ''}
+                      {n.message} · {stamp(n.at)}
+                    </div>
+                  ))}
+                </>
+              )}
+            </div>
+          ) : (
+            <p>Loading location…</p>
+          )}
+        </fieldset>
       </main>
-
       <AuthDialog
-        open={authOpen}
-        onClose={() => setAuthOpen(false)}
+        open={auth}
+        onClose={() => open(false)}
         onSignedIn={() => {
-          void checkSession();
-          setAuthOpen(false);
+          if (path === 'home') go('');
+          void check();
         }}
       />
-
-      <ToastRegion toasts={toasts} onDismiss={dismissToast} />
-      <LeaseAlarmBanner signedIn={signedIn} onNotify={notify} />
-      <SamChatbot points={points} needs={needs} />
+      <SamChatbot
+        key={account ?? 'guest'}
+        points={points}
+        needs={needs}
+        assistant={w?.assistant}
+        task={task}
+      />
     </>
   );
 }
-
 export default App;

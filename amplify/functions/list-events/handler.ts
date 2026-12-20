@@ -24,7 +24,7 @@ export const handler = async (event: APIGatewayProxyEventV2): Promise<APIGateway
     );
 
     const events = ((res.Items ?? []) as AuditEvent[])
-      .filter((e) => auth.isCoordinator || e.actor === auth.userId || e.actor === 'system:expireLeases')
+      .filter((e) => auth.isCoordinator || e.actor === auth.userId)
       .map((e) => ({
         entityId: e.entityId,
         action: e.action,

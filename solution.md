@@ -1,3 +1,5 @@
+> **Current release** — See [Operations and API changes](docs/OPERATIONS.md) and the [end-to-end test plan](docs/END_TO_END_TEST_PLAN.md). The historical design below predates assignment-based pickup and receipt confirmation. Use the current guide for routes, permissions and deployment.
+
 # Blanket Run — Complete Solution Overview
 
 ## 1. Problem Statement

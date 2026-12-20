@@ -50,7 +50,7 @@ export const auth = defineAuth({
         }
       : {}),
   },
-  groups: ['volunteer', 'coordinator', 'admin'],
+  groups: ['shelter', 'volunteer', 'coordinator', 'admin'],
   triggers: {
     postConfirmation,
   },
