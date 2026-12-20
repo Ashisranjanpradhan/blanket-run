@@ -7,6 +7,7 @@ import {
   type ShelterNeedItem,
 } from '../api/client';
 import { NeedConflictDialog, StatusBadge } from '../components/NeedConflictDialog';
+import { getAssignedDeliveries } from '../data/volunteers';
 
 interface MyRouteScreenProps {
   signedIn: boolean;
@@ -183,6 +184,60 @@ export function MyRouteScreen({
           {loading ? 'Refreshing…' : 'Refresh route'}
         </button>
       </div>
+
+      {(() => {
+        const assignments = getAssignedDeliveries();
+        const deliveredStops = route?.stops.filter((s) => s.status === 'DELIVERED').length ?? 0;
+        const pendingStops = route?.stops.filter((s) => s.status === 'PENDING').length ?? 0;
+        const maxVal = Math.max(1, claims.length, pendingStops, deliveredStops);
+        return (
+          <>
+            <div className="card" style={{ marginBottom: '1rem' }}>
+              <h2 style={{ margin: '0 0 0.6rem' }}>Volunteer Activity Summary</h2>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
+                {[
+                  { label: 'Active Claims', count: claims.length, color: '#0284c7' },
+                  { label: 'Pending Stops', count: pendingStops, color: '#d97706' },
+                  { label: 'Delivered Stops', count: deliveredStops, color: '#16a34a' },
+                ].map((bar) => (
+                  <div key={bar.label}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.85rem' }}>
+                      <span>{bar.label}</span>
+                      <strong>{bar.count}</strong>
+                    </div>
+                    <div style={{ width: '100%', height: '9px', background: '#e2e8f0', borderRadius: '999px', overflow: 'hidden' }}>
+                      <div
+                        style={{
+                          width: `${bar.count === 0 ? 0 : Math.max(6, Math.round((bar.count / maxVal) * 100))}%`,
+                          height: '100%',
+                          background: bar.color,
+                          borderRadius: '999px',
+                        }}
+                      />
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            {assignments.length > 0 && (
+              <div className="card" style={{ marginBottom: '1rem', borderLeft: '4px solid #0284c7' }}>
+                <h2 style={{ margin: '0 0 0.5rem' }}>Assigned Delivery Instructions</h2>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
+                  {assignments.map((a) => (
+                    <div key={a.bundleId} style={{ padding: '0.5rem', background: '#f8fafc', borderRadius: '6px' }}>
+                      <div>
+                        <strong>{a.pointName}</strong> · Assigned to <strong>{a.volunteerName}</strong> ({a.bundleId})
+                      </div>
+                      <div className="subtitle" style={{ marginTop: '0.2rem' }}>{a.instructions}</div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+          </>
+        );
+      })()}
 
       <div className="grid-2">
         <div>

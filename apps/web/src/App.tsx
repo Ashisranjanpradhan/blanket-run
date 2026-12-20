@@ -8,6 +8,8 @@ import {
   type ShelterSummary,
 } from './api/client';
 import { AuthDialog } from './components/AuthDialog';
+import { LeaseAlarmBanner } from './components/LeaseAlarmBanner';
+import { SamChatbot } from './components/SamChatbot';
 import { ToastRegion, type ToastMessage } from './components/ToastRegion';
 import {
   appConfig,
@@ -331,6 +333,8 @@ export function App() {
       />
 
       <ToastRegion toasts={toasts} onDismiss={dismissToast} />
+      <LeaseAlarmBanner signedIn={signedIn} onNotify={notify} />
+      <SamChatbot points={points} needs={needs} />
     </>
   );
 }

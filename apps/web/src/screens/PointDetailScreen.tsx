@@ -6,6 +6,7 @@ import {
   type CollectionPointSummary,
 } from '../api/client';
 import { StatusBadge } from '../components/NeedConflictDialog';
+import { distanceKm, pickPriorityVolunteer, saveAssignedDelivery } from '../data/volunteers';
 
 import type { UserRole } from '../config';
 
@@ -89,10 +90,29 @@ export function PointDetailScreen({
 
     try {
       const res = await apiClient.claimBundle(bundle.bundleId, bundle.pointId, bundle.version);
-      onNotify(
-        `Claimed ${bundle.qty} × ${bundle.category} (${bundle.size}). Lease expires at ${new Date(res.leaseExpiresAt).toLocaleTimeString()}.`,
-        'info',
-      );
+      if (point) {
+        const assignedVol = pickPriorityVolunteer(point.lat, point.lng);
+        const dist = distanceKm(point.lat, point.lng, assignedVol.lat, assignedVol.lng);
+        saveAssignedDelivery({
+          bundleId: bundle.bundleId,
+          pointId: point.pointId,
+          pointName: point.name,
+          volunteerId: assignedVol.id,
+          volunteerName: assignedVol.name,
+          instructions: `Pick up ${bundle.qty} × ${bundle.category} (${bundle.size}) from ${point.name} (${point.address}). Verify condition (${bundle.condition}) and deliver before lease expires at ${new Date(res.leaseExpiresAt).toLocaleTimeString()}.`,
+          assignedAt: new Date().toISOString(),
+          status: 'IN_PROGRESS',
+        });
+        onNotify(
+          `Claimed & assigned to ${assignedVol.name} (${assignedVol.area}, ${dist} km away). Lease expires at ${new Date(res.leaseExpiresAt).toLocaleTimeString()}.`,
+          'info',
+        );
+      } else {
+        onNotify(
+          `Claimed ${bundle.qty} × ${bundle.category} (${bundle.size}). Lease expires at ${new Date(res.leaseExpiresAt).toLocaleTimeString()}.`,
+          'info',
+        );
+      }
       await loadBundles();
       onClaimChanged();
     } catch (err) {

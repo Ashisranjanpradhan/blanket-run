@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import type { CollectionPointSummary, ShelterNeedItem, ShelterSummary } from '../api/client';
+import { LiveMapView } from '../components/LiveMapView';
 import { UrgencyBadge } from '../components/NeedConflictDialog';
 
 interface HomeScreenProps {
@@ -61,6 +62,15 @@ export function HomeScreen({
         </div>
       </div>
 
+      {viewMode === 'locations' ? (
+        <LiveMapView
+          points={points}
+          shelters={shelters}
+          needs={needs}
+          onSelectPoint={onSelectPoint}
+          onSelectShelter={onSelectShelter}
+        />
+      ) : null}
       {viewMode === 'locations' ? (
         <div className="grid-2" style={{ marginBottom: '1.5rem' }}>
           {points.map((point) => (
